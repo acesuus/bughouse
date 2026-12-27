@@ -4,8 +4,17 @@ type Message = { t: 'sit'; seat: Seat; name: string } | { t: 'leave' | 'ready' |
 
 const TOKEN = 'bughouse-token'
 const NAME = 'bughouse-name'
+const MATCH = 'bughouse-match'
 export const loadName = () => localStorage.getItem(NAME) ?? ''
 export const saveName = (name: string) => localStorage.setItem(NAME, name)
+
+/** The match you are in, so the installed app can go back to it. It has no address bar to keep the link. */
+export const saveMatch = (code: string) => localStorage.setItem(MATCH, `${code} ${Date.now()}`)
+export const clearMatch = () => localStorage.removeItem(MATCH)
+export function loadMatch(): string | null {
+  const [code, at] = (localStorage.getItem(MATCH) ?? '').split(' ')
+  return code && Date.now() - Number(at) < 60 * 60_000 ? code : null
+}
 
 export const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) => (n % 36).toString(36)).join('')
 

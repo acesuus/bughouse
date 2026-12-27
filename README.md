@@ -1,6 +1,6 @@
 # Bughouse
 
-Bughouse chess for phones: two against two on two boards, 3 minutes each. One person starts a match and sends the link to three friends. It runs in the browser, with no app to install and no accounts.
+Bughouse chess for phones: two against two on two boards, 3 minutes each. One person starts a match and sends the link to three friends. It runs in the browser, with no accounts and nothing to install. You can also add it to your home screen, where it opens full screen like an app.
 
 Play at **https://bughouse.playbughouse.workers.dev**
 
@@ -61,4 +61,4 @@ node scripts/play-room.mjs
 
 ## Licence
 
-GPL-3.0-or-later; see [LICENSE](LICENSE). The board, [chessground](https://github.com/lichess-org/chessground), is GPL, so the app has to be too: people who use it must be able to get its source code. Also uses [chess.js](https://github.com/jhlywa/chess.js) (BSD-2-Clause), [Material Symbols](https://github.com/google/material-design-icons) (Apache-2.0) and [Ionicons](https://github.com/ionic-team/ionicons) (MIT).
+GPL-3.0-or-later; see [LICENSE](LICENSE). The board, [chessground](https://github.com/lichess-org/chessground), is GPL, so the app has to be too: people who use it must be able to get its source code. Also uses [chess.js](https://github.com/jhlywa/chess.js) (BSD-2-Clause) and [Phosphor](https://github.com/phosphor-icons/core) icons (MIT). The chess pieces in `src/pieces` were drawn for this app.

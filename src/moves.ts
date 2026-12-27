@@ -1,6 +1,5 @@
 import type { Dests, Key } from '@lichess-org/chessground/types'
 import { Chess, type Move } from 'chess.js'
-import { playUci } from './rules'
 import { h, openDialog } from './dom'
 
 export const sideName = (color: 'w' | 'b') => (color === 'w' ? 'white' : 'black')
@@ -38,32 +37,4 @@ export async function boardMove(fen: string, from: Key, to: Key): Promise<Move |
     h('button', { value: '', class: 'text-button' }, 'Cancel'),
   ])
   return options.find((m) => m.promotion === piece) ?? null
-}
-
-export function legalMove(fen: string, text: string): Move | null {
-  const move = playUci(new Chess(fen), text.toLowerCase())
-  if (move) return move
-  try {
-    return new Chess(fen).move(text)
-  } catch {
-    return null
-  }
-}
-
-/** A way to move without the board, for keyboards and screen readers. Asks until `read` makes sense of the answer. Null when cancelled. */
-export async function askMove<T>(hint: string, read: (text: string) => T | null): Promise<T | null> {
-  const input = h('input', { id: 'typed-move', type: 'text', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go', autofocus: true, 'aria-describedby': 'typed-error' })
-  const error = h('p', { id: 'typed-error', class: 'field-error', role: 'alert' })
-  input.addEventListener('input', () => (error.textContent = ''))
-  const answer = openDialog('alert', 'Type a move', hint, [
-    h('button', { type: 'button', class: 'text-button', onclick: (e: Event) => (e.target as Element).closest('dialog')!.close('') }, 'Cancel'),
-    h('button', { value: 'play', class: 'text-button strong' }, 'Play move'),
-  ], [h('div', { class: 'field' }, h('label', { for: 'typed-move' }, 'Move'), input), error])
-  input.form!.addEventListener('submit', (event) => {
-    if (read(input.value.trim())) return
-    event.preventDefault()
-    error.textContent = input.value.trim() ? `“${input.value.trim()}” isn’t a legal move here.` : 'Enter a move first.'
-    input.focus()
-  })
-  return (await answer) === 'play' ? read(input.value.trim()) : null
 }

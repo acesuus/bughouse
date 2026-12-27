@@ -13,15 +13,15 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = 
   return el
 }
 
-export function openDialog(kind: 'alert' | 'sheet', title: string, body: string, actions: HTMLElement[], content: Node[] = []): Promise<string> {
+export function openDialog(kind: 'alert' | 'sheet', title: string, body: string, actions: HTMLElement[]): Promise<string> {
   return new Promise((resolve) => {
     const dialog = h(
       'dialog',
       { class: kind, 'aria-labelledby': 'dialog-title' },
-      h('form', { method: 'dialog' }, h('h2', { id: 'dialog-title' }, title), body && h('p', {}, body), ...content, h('div', { class: 'dialog-actions' }, ...actions)),
+      h('form', { method: 'dialog' }, h('h2', { id: 'dialog-title' }, title), body && h('p', {}, body), h('div', { class: 'dialog-actions' }, ...actions)),
     )
     dialog.addEventListener('click', (event) => {
-      // Tapping outside dismisses a sheet but not an alert, on both platforms.
+      // Tapping outside dismisses a sheet but not an alert.
       if (kind === 'sheet' && event.target === dialog) dialog.close('')
     })
     dialog.addEventListener('close', () => {

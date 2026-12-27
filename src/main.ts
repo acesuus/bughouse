@@ -1,17 +1,16 @@
 import '@lichess-org/chessground/assets/chessground.base.css'
-import '@lichess-org/chessground/assets/chessground.cburnett.css'
+import './pieces.css'
 import './style.css'
 import { Chessground } from '@lichess-org/chessground'
 import type { Api } from '@lichess-org/chessground/api'
 import type { Key, Role } from '@lichess-org/chessground/types'
 import { Chess, type PieceSymbol, type Square } from 'chess.js'
 import { afterDrop, boardOf, colorOf, dropSquares, opponentOf, partnerOf, sameTeam, sideOf, TIME_MS, turnOf, type Seat, type View } from './rules'
-import { platform } from './platform'
-import { joinRoom, loadName, newCode, saveName } from './room'
+import { clearMatch, joinRoom, loadMatch, loadName, newCode, saveMatch, saveName } from './room'
 import { confirmDanger, h, toast } from './dom'
 import { icon } from './icons'
 import { miniBoard } from './miniboard'
-import { askMove, boardMove, destsOf, legalMove, positionText, sideName } from './moves'
+import { boardMove, destsOf, positionText, sideName } from './moves'
 
 const POCKET = [['p', 'pawn'], ['n', 'knight'], ['b', 'bishop'], ['r', 'rook'], ['q', 'queen']] as const
 const LOW_MS = 20_000
@@ -28,6 +27,21 @@ const clockText = (ms: number) => {
   const seconds = (tenths % 600) / 10
   return ms < LOW_MS ? `${minutes}:${seconds.toFixed(1).padStart(4, '0')}` : `${Math.floor(Math.ceil(ms / 1000) / 60)}:${String(Math.ceil(ms / 1000) % 60).padStart(2, '0')}`
 }
+
+/** A player's initial, like a contact without a photo. */
+const initial = (name = '') => ([...name][0] ?? '').toUpperCase()
+
+/** Bughouse in one move: a knight captured on the left board mates on the right one. */
+function demo(): HTMLElement {
+  const capture = miniBoard(new Chess('rnbqkb1r/pppp1ppp/4pB2/8/3P4/8/PPP1PPPP/RN1QKBNR b KQkq - 0 3'), 'g5f6', 'w')
+  const mate = miniBoard(new Chess('r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5nP1/PPPPNP1P/RNBQKB1R w KQkq - 0 4'), 'f3f3', 'b', 'w')
+  // Pieces are drawn from the eighth rank down, so the knight on f3 is the last black one.
+  ;[...mate.querySelectorAll('.knight.black')].at(-1)!.classList.add('passed')
+  return h('div', { class: 'boards demo' }, capture, mate)
+}
+
+const feature = (name: Parameters<typeof icon>[0], title: string, text: string) =>
+  h('li', {}, icon(name), h('div', {}, h('h2', {}, title), h('p', { class: 'detail' }, text)))
 
 /** Two against two on two boards, over the internet. Made for a phone: your board fills it, with your partner's above. */
 function bughouse(): HTMLElement[] {
@@ -47,14 +61,18 @@ function bughouse(): HTMLElement[] {
     nameError.textContent = text
     input.setAttribute('aria-invalid', String(Boolean(text)))
   }
-  const teams = h('div', { class: 'stack teams' })
-  const start = h('button', { type: 'button', class: 'button', onclick: () => enter(newCode()) }, 'Start a match')
-  const invite = h('button', { type: 'button', class: 'button', onclick: () => void share() }, 'Invite friends')
-  const exit = h('button', { type: 'button', class: 'button plain', onclick: leaveRoom }, 'Leave match')
-  const table = h('div', {}, invite, h('div', { class: 'field' }, h('label', { for: 'player-name' }, 'Your name'), input), nameError, teams, exit)
+  const teams = h('div', { class: 'teams' })
+  const start = h('button', { type: 'button', class: 'button', onclick: () => enter(newCode()) }, 'Start a Match')
+  const invite = h('button', { type: 'button', class: 'button', onclick: () => void share() }, icon('share'), 'Invite Friends')
+  const exit = h('button', { type: 'button', class: 'button plain', onclick: leaveRoom }, 'Leave Match')
+  const table = h('div', {}, h('div', { class: 'field cell' }, h('label', { for: 'player-name' }, 'Name'), input), nameError, teams, invite, exit)
+  const intro = h('div', {}, demo(), h('ul', { class: 'features' },
+    feature('users', 'Two against two', 'You and your partner each play on your own board.'),
+    feature('captures', 'Captures change hands', 'Take a piece and your partner can drop it on their board.'),
+    feature('timer', '3 minutes each', 'Your team loses if either of you runs out of time.')))
   // The GPL requires offering players the source.
-  const source = h('p', { class: 'detail source' }, h('a', { href: 'https://github.com/acesuus/bughouse', target: '_blank', rel: 'noopener' }, 'Source code'), ' (free software, GPL)')
-  const lobby = h('section', {}, h('h1', { class: 'large-title' }, 'Bughouse'), notice, start, table, source)
+  const credit = h('footer', { class: 'detail credit' }, h('p', {}, 'Developer: Kert Ombion'), h('a', { href: 'https://github.com/acesuus/bughouse', target: '_blank', rel: 'noopener' }, 'Source code'))
+  const lobby = h('section', { class: 'lobby' }, h('h1', { class: 'large-title' }, 'Bughouse'), intro, notice, start, table, credit)
 
   function sit(seat: Seat) {
     const name = input.value.trim()
@@ -67,11 +85,10 @@ function bughouse(): HTMLElement[] {
   }
 
   function drawLobby() {
-    start.hidden = Boolean(room)
+    start.hidden = intro.hidden = Boolean(room)
     table.hidden = !room
-    notice.textContent = !room
-      ? 'Two against two, 3 minutes each. The pieces you capture go to your partner, who can drop them on their board.'
-      : !connected ? 'Connecting…' : view?.you == null ? 'Choose a seat.' : 'The game starts when all four are here.'
+    notice.hidden = !room
+    notice.textContent = !connected ? 'Connecting…' : view?.you == null ? 'Choose a seat.' : 'The game starts when all four are here.'
     if (!view) return teams.replaceChildren()
     const { seats, you } = view
     // Rebuilding takes the focus away from the seat that was just chosen.
@@ -81,13 +98,14 @@ function bughouse(): HTMLElement[] {
       const mine = seat === you
       const free = !player || !player.online
       const place = `${sideOf(seat) ? 'Black' : 'White'}, board ${boardOf(seat) + 1}`
-      return h('button', { type: 'button', class: 'row', 'data-seat': seat, disabled: !connected || (!free && !mine), onclick: () => (mine ? send({ t: 'leave' }) : sit(seat)) },
-        h('span', { class: 'turn' }, art('king', seat)),
-        h('span', { class: 'row-text' }, h('span', { class: 'opponent' }, player ? player.name : 'Free seat'), h('span', { class: 'detail' }, place)),
-        h('span', { class: 'detail' }, mine ? 'Stand up' : !player ? 'Sit here' : player.online ? 'Ready' : 'Away'))
+      return h('button', { type: 'button', class: `place${mine ? ' mine' : ''}${player ? '' : ' free'}`, 'data-seat': seat, disabled: !connected || (!free && !mine), onclick: () => (mine ? send({ t: 'leave' }) : sit(seat)) },
+        h('span', { class: 'face', 'aria-hidden': 'true' }, player ? initial(player.name) : icon('plus')),
+        h('span', { class: 'opponent' }, player ? player.name : 'Sit here', h('span', { class: 'sr-only' }, `, ${place}, `)),
+        h('span', { class: 'detail' }, mine ? 'Stand up' : !player ? (sideOf(seat) ? 'Black' : 'White') : player.online ? 'Ready' : 'Away'))
     }
-    const team = (name: string, a: Seat, b: Seat) => h('section', { class: 'group' }, h('h2', {}, name), h('div', { class: 'rows' }, seatRow(a), seatRow(b)))
-    teams.replaceChildren(team('Team 1', 0, 3), team('Team 2', 2, 1))
+    // Laid out like the real table: partners sit side by side, each at one end of a board.
+    const team = (name: string, a: Seat, b: Seat) => h('section', {}, h('h2', { class: 'detail' }, name), h('div', { class: 'cell pair' }, seatRow(a), seatRow(b)))
+    teams.replaceChildren(team('Team 1', 1, 2), h('div', { class: 'boards' }, miniBoard(new Chess(), undefined, 'w'), miniBoard(new Chess(), undefined, 'b')), team('Team 2', 0, 3))
     if (focused) teams.querySelector<HTMLElement>(`[data-seat='${focused}']`)?.focus()
   }
 
@@ -110,15 +128,18 @@ function bughouse(): HTMLElement[] {
   let held: PieceSymbol | null = null
   let pressedAt = -Infinity
 
-  const strip = () => {
+  const strip = (avatar = false) => {
+    const face = avatar && h('span', { class: 'face', 'aria-hidden': 'true' })
     const name = h('span', { class: 'opponent' })
     const pocket = h('span', { class: 'pocket-row' })
     const clock = h('span', { class: 'time' })
-    return { root: h('div', { class: 'seat' }, name, pocket, clock), name, pocket, clock }
+    return { root: h('div', { class: 'seat' }, face, name, pocket, clock), face, name, pocket, clock }
   }
-  const strips = { them: strip(), me: strip(), partner: strip(), rival: strip() }
+  const strips = { them: strip(true), me: strip(true), partner: strip(), rival: strip() }
   const partnerBoard = h('div', { class: 'partner-board' })
-  const status = h('p', { class: 'headline', role: 'status' })
+  const headline = h('b')
+  const reason = h('span', { class: 'detail' })
+  const status = h('p', { class: 'headline', role: 'status' }, headline, ' ', reason)
   const board = h('div', { class: 'board' })
   const position = h('p', { class: 'sr-only' })
   const pocket = POCKET.map(([type, role]) => {
@@ -140,16 +161,14 @@ function bughouse(): HTMLElement[] {
     return { type, role, button, count }
   })
   const pocketBar = h('div', { class: 'pocket', role: 'group', 'aria-label': 'Pieces you can drop' }, ...pocket.map((p) => p.button))
-  const tools = h('div', { class: 'tools' },
-    h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Type a move', onclick: () => void type() }, icon('keyboard')),
-    h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Resign', onclick: () => void giveUp() }, icon('flag')))
+  const resign = h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Resign', onclick: () => void giveUp() }, icon('flag'))
   const again = h('button', { type: 'button', class: 'button', onclick: () => send({ t: 'ready' }) })
-  const after = h('div', { class: 'actions' }, again, h('button', { type: 'button', class: 'button tonal', onclick: () => send({ t: 'leave' }) }, 'Change seats'))
+  const after = h('div', { class: 'actions' }, again, h('button', { type: 'button', class: 'button tonal', onclick: () => send({ t: 'leave' }) }, 'Change Seats'))
   const match = h('div', { class: 'match', hidden: true },
     h('h1', { class: 'sr-only', tabindex: '-1' }, 'Bughouse game'),
-    h('div', { class: 'partner', role: 'group', 'aria-label': 'The other board' }, partnerBoard, h('div', { class: 'beside' }, strips.rival.root, status, strips.partner.root)),
+    h('div', { class: 'partner cell', role: 'group', 'aria-label': 'The other board' }, partnerBoard, h('div', { class: 'beside' }, strips.rival.root, status, strips.partner.root)),
     strips.them.root, board, position, strips.me.root,
-    h('div', { class: 'hand' }, pocketBar, tools), after)
+    h('div', { class: 'hand' }, pocketBar, resign), after)
 
   const seat = () => view!.you ?? 0
   const mine = () => view!.game!.tables[boardOf(seat())]
@@ -210,19 +229,6 @@ function bughouse(): HTMLElement[] {
     else redraw()
   }
 
-  async function type() {
-    if (!myTurn()) return toast('It isn’t your turn.')
-    const { fen } = mine()
-    const move = await askMove('For example Nf3 or g1f3. To drop a piece, N@f3.', (text) => {
-      const dropped = /^([pnbrq]?)@([a-h][1-8])$/i.exec(text)
-      if (!dropped) return legalMove(fen, text)?.lan ?? null
-      const piece = (dropped[1] || 'p').toLowerCase() as PieceSymbol
-      const square = dropped[2]!.toLowerCase() as Square
-      return mine().pockets[sideOf(seat())].includes(piece) && afterDrop(fen, piece, square) ? `${piece.toUpperCase()}@${square}` : null
-    })
-    if (move && myTurn() && mine().fen === fen) submit(move)
-  }
-
   async function giveUp() {
     if (await confirmDanger('Resign?', 'Your team loses on both boards.', 'Resign', 'Cancel') && running()) send({ t: 'resign' })
   }
@@ -241,6 +247,7 @@ function bughouse(): HTMLElement[] {
       const player = seats[who]
       s.name.replaceChildren(nameOf(who), ...(player && !player.online ? [h('span', { class: 'detail' }, ' (offline)')] : []))
       s.root.classList.toggle('ours', sameTeam(who, me))
+      if (s.face) s.face.textContent = initial(player?.name)
       const pieces = game!.tables[boardOf(who)].pockets[sideOf(who)]
       s.pocket.replaceChildren(...(who === you ? [] : POCKET.flatMap(([type, role]) => {
         const n = pieces.split(type).length - 1
@@ -257,6 +264,8 @@ function bughouse(): HTMLElement[] {
     pocketBar.parentElement!.hidden = you === null || Boolean(game!.over)
     for (const p of pocket) {
       const n = table.pockets[side].split(p.type).length - 1
+      // A piece has just arrived from the partner.
+      if (n > Number(p.count.textContent) && !matchMedia('(prefers-reduced-motion: reduce)').matches) p.button.animate([{ transform: 'translateY(-14px) scale(1.2)' }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' })
       p.button.setAttribute('aria-disabled', String(!n))
       p.button.setAttribute('aria-label', `Drop a ${p.role}, ${n} left`)
       p.count.textContent = n ? String(n) : ''
@@ -272,7 +281,7 @@ function bughouse(): HTMLElement[] {
       const ready = seats.filter((s) => s?.ready).length
       const waiting = Boolean(seats[me]?.ready)
       again.disabled = waiting
-      again.textContent = waiting ? `Waiting, ${ready} of 4 ready` : 'Play again'
+      again.textContent = waiting ? `Waiting, ${ready} of 4 ready` : 'Play Again'
     }
     tick()
 
@@ -304,17 +313,17 @@ function bughouse(): HTMLElement[] {
     else if (!playing) ground.cancelPremove()
   }
 
-  function describe(): string {
+  function describe(): [headline: string, reason?: string] {
     const { over } = view!.game!
     if (over) {
       const won = !sameTeam(over.loser, seat())
       const who = over.loser === view!.you ? 'You' : nameOf(over.loser)
       const how = over.reason === 'resigned' ? `${who} resigned.` : over.reason === 'time' ? `${who} ran out of time.` : `${who} ${who === 'You' ? 'were' : 'was'} checkmated.`
-      return `${view!.you === null ? '' : won ? 'You won. ' : 'You lost. '}${how}`
+      return view!.you === null ? ['Game over', how] : [won ? 'You won' : 'You lost', how]
     }
-    if (!connected) return 'Reconnecting…'
-    if (startsIn() > 0) return `Starts in ${Math.ceil(startsIn() / 1000)}`
-    return view!.you === null ? 'Watching' : myTurn() ? 'Your move' : 'Their move'
+    if (!connected) return ['Reconnecting…']
+    if (startsIn() > 0) return [`Starts in ${Math.ceil(startsIn() / 1000)}`]
+    return [view!.you === null ? 'Watching' : myTurn() ? 'Your move' : 'Their move']
   }
 
   let starting = false
@@ -343,8 +352,11 @@ function bughouse(): HTMLElement[] {
     show(strips.them, opponentOf(me))
     show(strips.partner, partnerOf(me))
     show(strips.rival, opponentOf(partnerOf(me)))
-    const text = describe()
-    if (status.textContent !== text) status.textContent = text
+    const [text, why = ''] = describe()
+    if (headline.textContent !== text) headline.textContent = text
+    if (reason.textContent !== why) reason.textContent = why
+    status.classList.toggle('lit', myTurn() || text === 'You won')
+    status.classList.toggle('over', Boolean(game.over))
   }
 
   // ---------- Both ----------
@@ -373,6 +385,7 @@ function bughouse(): HTMLElement[] {
 
   function enter(code: string) {
     history.replaceState(null, '', `?room=${code}`)
+    saveMatch(code)
     room = joinRoom(code, (next) => {
       connected = Boolean(next)
       if (next) {
@@ -392,16 +405,19 @@ function bughouse(): HTMLElement[] {
     room = view = null
     connected = false
     history.replaceState(null, '', location.pathname)
+    clearMatch()
     render()
   }
 
   setInterval(() => running() && tick(), 100)
   document.addEventListener('visibilitychange', () => void keepAwake())
-  const code = new URLSearchParams(location.search).get('room')
+  const code = new URLSearchParams(location.search).get('room') ?? (matchMedia('(display-mode: standalone)').matches ? loadMatch() : null)
   if (code && /^[a-z0-9]{10}$/.test(code)) enter(code)
   else render()
   return [lobby, match]
 }
 
-document.documentElement.dataset.platform = platform
 document.querySelector('#app')!.replaceChildren(...bughouse(), h('div', { id: 'toast', role: 'status' }))
+
+// Lets the app open without a connection. Left out of `npm run dev`, where it would hide edits.
+if (import.meta.env.PROD) void navigator.serviceWorker?.register('/sw.js').catch(() => {})

@@ -1,15 +1,16 @@
-/** Each platform gets its own icons: Material Symbols on Android, Ionicons on iOS. */
-import mFlag from '@material-symbols/svg-400/rounded/flag-fill.svg?raw'
-import mKeyboard from '@material-symbols/svg-400/rounded/keyboard.svg?raw'
-import { flag, textOutline } from 'ionicons/icons'
-import { platform } from './platform'
+import arrows from '@phosphor-icons/core/assets/bold/arrows-left-right-bold.svg?raw'
+import exportUp from '@phosphor-icons/core/assets/bold/export-bold.svg?raw'
+import flag from '@phosphor-icons/core/assets/fill/flag-fill.svg?raw'
+import plus from '@phosphor-icons/core/assets/bold/plus-bold.svg?raw'
+import timer from '@phosphor-icons/core/assets/fill/timer-fill.svg?raw'
+import users from '@phosphor-icons/core/assets/fill/users-fill.svg?raw'
 
-const SETS = { keyboard: [mKeyboard, textOutline], flag: [mFlag, flag] } satisfies Record<string, [material: string, ios: string]>
+const ICONS = { captures: arrows, share: exportUp, flag, plus, timer, users }
 
-export function icon(name: keyof typeof SETS): SVGElement {
+export function icon(name: keyof typeof ICONS): SVGElement {
   const template = document.createElement('template')
-  // Bundled files, never user data. Ionicons exports its files as data URLs.
-  template.innerHTML = SETS[name][platform === 'ios' ? 1 : 0].replace(/^data:[^,]*,/, '')
+  // Bundled files, never user data.
+  template.innerHTML = ICONS[name]
   const svg = template.content.querySelector('svg')!
   svg.setAttribute('class', 'icon')
   svg.setAttribute('aria-hidden', 'true')
