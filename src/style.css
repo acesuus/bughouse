@@ -1,0 +1,151 @@
+/* Material on Android and computers, the iOS look on iPhone and iPad. */
+:root {
+  --square-light: #edf0dc; --square-dark: #6f9678;
+  --safe-top: env(safe-area-inset-top); --safe-bottom: env(safe-area-inset-bottom);
+  color: var(--text); background: var(--bg); color-scheme: light dark;
+  -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
+}
+:root[data-platform='android'] {
+  --bg: #f6fbf4; --card: #eaefe9; --sheet: #e4eae3; --text: #171d19; --text-2: #404943; --line: #c0c9c0;
+  --tint: #1f6a4a; --on-tint: #fff; --tonal: #d0e8d7; --on-tonal: #0b1f14; --danger: #ba1a1a; --danger-bg: #ffdad6; --on-danger-bg: #7a0008; --focus: #1f6a4a;
+  font: 400 1rem/1.5 Roboto, 'Google Sans Text', system-ui, sans-serif; overscroll-behavior-y: contain;
+}
+:root[data-platform='ios'] {
+  --bg: #f2f2f7; --card: #fff; --sheet: #fff; --text: #000; --text-2: #66666b; --line: rgba(60, 60, 67, 0.29);
+  --tint: #1f6f4a; --on-tint: #fff; --tonal: #dfe9e4; --on-tonal: #17583a; --danger: #c4001a; --danger-bg: #fde3e4; --on-danger-bg: #8c0012; --focus: #0a5fd6;
+  font: 400 17px/1.35 -apple-system, system-ui, 'Helvetica Neue', sans-serif; letter-spacing: -0.01em;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-platform='android'] {
+    --bg: #0f1511; --card: #1b211d; --sheet: #262b27; --text: #dfe4dd; --text-2: #c0c9c0; --line: #404943;
+    --tint: #8dd5ac; --on-tint: #003921; --tonal: #364b3e; --on-tonal: #d0e8d7; --danger: #ffb4ab; --danger-bg: #93000a; --on-danger-bg: #ffdad6; --focus: #8dd5ac;
+  }
+  :root[data-platform='ios'] {
+    --bg: #000; --card: #1c1c1e; --sheet: #1c1c1e; --text: #fff; --text-2: #a1a1a8; --line: rgba(84, 84, 88, 0.65);
+    --tint: #4cc38a; --on-tint: #00210f; --tonal: #1d3a2c; --on-tonal: #8fe3b8; --danger: #ff6b64; --danger-bg: #3d1214; --on-danger-bg: #ffb3ae; --focus: #6cb0ff;
+  }
+}
+*, ::before, ::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body, h1, h2, p { margin: 0; }
+button, input { font: inherit; color: inherit; touch-action: manipulation; }
+button { padding: 0; border: 0; background: none; cursor: pointer; user-select: none; -webkit-user-select: none; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+h1:focus { outline: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.icon { display: block; width: 24px; height: 24px; fill: currentColor; }
+/* Class names used inside the Ionicons files. */
+.ionicon-fill-none { fill: none; stroke: currentColor; }
+.ionicon-stroke-width { stroke: currentColor; stroke-width: 34px; }
+main { overflow-x: clip; max-width: 480px; min-height: 100dvh; margin: 0 auto; padding: var(--safe-top) 16px calc(var(--safe-bottom) + 6px); }
+
+/* Controls */
+.button { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 50px; padding: 8px 20px; border-radius: 25px; background: var(--tint); color: var(--on-tint); font-weight: 600; }
+.button.tonal { background: var(--tonal); color: var(--on-tonal); }
+.button.plain { background: none; color: var(--tint); }
+.button:disabled { opacity: 0.6; cursor: default; }
+.button:active, .icon-button:active, .text-button:active, .row:enabled:active { opacity: 0.6; }
+.text-button { min-height: 48px; padding: 0 14px; border-radius: 24px; color: var(--tint); font-weight: 600; }
+.text-button.danger, .field-error { color: var(--danger); }
+.icon-button { display: grid; place-items: center; width: 44px; height: 48px; border-radius: 50%; color: var(--tint); }
+.field { display: grid; gap: 6px; margin-top: 20px; font-weight: 600; }
+.field input { width: 100%; height: 52px; padding: 0 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); font-weight: 400; caret-color: var(--tint); }
+.field input[aria-invalid='true'] { border-color: var(--danger); }
+.field-error:not(:empty) { padding-top: 6px; font-size: 0.875rem; }
+
+/* Before a game */
+.large-title { margin: 28px 0 8px; font-size: 2rem; line-height: 1.2; font-weight: 700; letter-spacing: -0.02em; }
+.lead { margin-bottom: 20px; color: var(--text-2); text-wrap: pretty; }
+.detail { color: var(--text-2); font-size: 0.875rem; font-weight: 400; }
+.source { margin-top: 12px; text-align: center; }
+.source a { display: inline-block; padding: 12px 0; color: var(--tint); }
+.teams { display: grid; gap: 16px; margin: 20px 0 8px; }
+.group h2 { padding-bottom: 6px; font-size: 1rem; font-weight: 600; }
+.rows { overflow: hidden; border-radius: 16px; background: var(--card); }
+.row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 6px 16px; text-align: left; }
+.row + .row { border-top: 1px solid var(--line); }
+.row:disabled { color: inherit; cursor: default; }
+/* Rounded groups cut off anything drawn outside a row. */
+.row:focus-visible { outline-offset: -3px; }
+.row-text { flex: 1; min-width: 0; display: grid; }
+.opponent { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.turn .cg-wrap { display: block; width: 44px; height: 44px; }
+/* A thin light edge, so the black king stands out from a dark screen. */
+@media (prefers-color-scheme: dark) { .turn .black { filter: drop-shadow(0 0 0.5px #fff) drop-shadow(0 0 0.5px #fff) drop-shadow(0 0 0.5px #fff); } }
+
+/* The game: the partner's board small at the top, your own as large as fits, and your pocket under your thumb. */
+.match { padding-top: 6px; }
+.headline { font-size: 1rem; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+.partner { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 12px; }
+.beside { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
+.seat { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; align-items: center; column-gap: 8px; min-height: 40px; }
+.seat .opponent { grid-column: 1; font-size: 0.875rem; line-height: 1.4; }
+.seat.ours .opponent { color: var(--tint); }
+.time { grid-area: 1 / 2 / span 2; padding: 2px 8px; border-radius: 8px; background: var(--card); color: var(--text-2); font-size: 1.25rem; line-height: 1.4; font-weight: 700; font-variant-numeric: tabular-nums; }
+.time.active { background: var(--tint); color: var(--on-tint); }
+.time.low { background: var(--danger-bg); color: var(--on-danger-bg); }
+.time.low.active { outline: 2px solid currentColor; outline-offset: -2px; }
+.pocket-row { grid-column: 1; display: flex; gap: 4px; font-size: 0.75rem; line-height: 18px; font-weight: 700; }
+.pocket-row:empty { display: none; }
+.pocket-row:empty + .time { grid-row: 1; }
+/* The green of the board, so both colours show up in light and dark. */
+.pocket-row > span { display: flex; padding: 0 3px; border-radius: 5px; background: var(--square-dark); color: #16211b; }
+.pocket-row .cg-wrap { display: block; width: 18px; height: 18px; }
+/* Shrinks on short screens, so the pocket always fits below. */
+.board { --size: min(100vw, 480px, max(248px, calc(100svh - 282px - var(--safe-top) - var(--safe-bottom)))); position: relative; width: var(--size); height: var(--size); margin-inline: calc(50% - var(--size) / 2); }
+.hand { display: flex; align-items: center; gap: 4px; margin: 2px -8px 0; }
+.pocket { flex: 1; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+/* No scrolling from here, so a piece can be dragged onto the board. */
+.pocket-piece { position: relative; display: grid; place-items: center; height: 52px; border-radius: 12px; background: var(--card); touch-action: none; -webkit-touch-callout: none; }
+.pocket-piece .cg-wrap { display: block; width: 42px; height: 42px; pointer-events: none; }
+.pocket-piece[aria-disabled='true'] { cursor: default; }
+.pocket-piece[aria-disabled='true'] .cg-wrap { opacity: 0.25; }
+.pocket-piece[aria-pressed='true'] { background: var(--tonal); box-shadow: inset 0 0 0 3px var(--tint); }
+.pocket-piece b { position: absolute; top: 2px; right: 4px; min-width: 18px; border-radius: 9px; background: var(--tint); color: var(--on-tint); font-size: 12px; line-height: 18px; text-align: center; }
+.pocket-piece b:empty { display: none; }
+.tools { display: flex; }
+.actions { display: grid; grid-auto-flow: column; gap: 8px; margin-top: 4px; }
+/* A phone held sideways: the board on the left, everything else beside it. */
+@media (orientation: landscape) and (max-height: 500px) {
+  main:has(> .match:not([hidden])) { max-width: 760px; }
+  .match:not([hidden]) { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: repeat(4, auto) 1fr; column-gap: 16px; }
+  .match > * { grid-column: 2; }
+  .match > .board { --size: max(200px, calc(100svh - var(--safe-top) - var(--safe-bottom) - 14px)); grid-area: 1 / 1 / -1 / 1; margin: 0; }
+}
+
+/* Boards */
+:is(.turn, .pocket-row, .pocket-piece, .piece-choice) piece { position: static; display: block; width: 100%; height: 100%; }
+.mini-board { position: relative; display: block; overflow: hidden; width: 100%; height: auto; aspect-ratio: 1; border-radius: 6px; background: repeating-conic-gradient(var(--square-dark) 0 25%, var(--square-light) 0 50%) 0 0 / 25% 25% round; }
+.mini-board > * { position: absolute; width: 12.5%; height: 12.5%; }
+.mini-board > .fallen { transform: rotate(90deg); }
+.mark-square { background: rgba(240, 196, 50, 0.55); }
+cg-board { background: repeating-conic-gradient(var(--square-dark) 0 25%, var(--square-light) 0 50%) 0 0 / 25% 25% round; }
+cg-board square.move-dest { background: radial-gradient(rgba(16, 40, 28, 0.55) 20%, transparent 21%); cursor: pointer; }
+cg-board square.oc.move-dest { background: radial-gradient(transparent 0 78%, rgba(16, 40, 28, 0.55) 79%); }
+cg-board square.last-move { background-color: rgba(240, 196, 50, 0.5); }
+cg-board square.selected { background-color: rgba(28, 74, 54, 0.55); }
+cg-board square.check { background: radial-gradient(rgba(200, 20, 10, 0.95) 0, rgba(179, 38, 30, 0.6) 45%, transparent 85%); }
+/* Keep coordinates inside the squares. By default the file letters overhang the board and widen the page. */
+.cg-wrap coords { font-size: 10px; font-weight: 700; color: #16211b; opacity: 0.75; }
+.cg-wrap coords.files { left: 0; bottom: 0; width: 100%; height: 14px; text-align: right; }
+.cg-wrap coords.files coord { padding: 0 3px 0 0; }
+.cg-wrap coords.ranks { left: 2px; top: 0; }
+.cg-wrap coords.ranks coord { flex: 1 1 0; min-height: 0; padding-top: 2px; line-height: 1; transform: none; }
+
+/* Dialogs and messages */
+dialog { padding: 20px; border: 0; border-radius: 28px; color: var(--text); background: var(--sheet); }
+dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
+dialog h2 { font-size: 1.25rem; font-weight: 600; }
+dialog p { padding-top: 6px; }
+.alert { width: min(320px, calc(100vw - 48px)); }
+/* Leaves room for the on-screen keyboard. */
+.alert:has(input) { margin-top: 14vh; }
+.alert .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.sheet { width: min(480px, 100vw); max-width: none; margin: auto auto 0; padding-bottom: calc(16px + var(--safe-bottom)); border-radius: 28px 28px 0 0; }
+.sheet .dialog-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; }
+.sheet .text-button { grid-column: 1 / -1; }
+.piece-choice { display: grid; justify-items: center; gap: 4px; padding: 10px 0; border-radius: 16px; background: var(--tonal); color: var(--on-tonal); font-size: 0.8125rem; }
+.piece-choice .cg-wrap { display: block; width: 48px; height: 48px; }
+#toast { position: fixed; z-index: 11; inset: auto 16px calc(16px + var(--safe-bottom)); display: grid; justify-items: center; pointer-events: none; }
+.toast { padding: 12px 20px; border-radius: 24px; background: var(--text); color: var(--bg); font-size: 0.9375rem; }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }

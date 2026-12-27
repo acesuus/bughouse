@@ -1,0 +1,31 @@
+{
+  "name": "bughouse",
+  "version": "1.0.0",
+  "description": "Bughouse chess for phones. Two against two, 3 minutes each, joined by a link.",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "start": "npm run build && wrangler dev --port 8787",
+    "dev": "vite",
+    "build": "tsc --noEmit && tsc --noEmit -p server && vite build",
+    "test": "vitest run",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "@lichess-org/chessground": "^10.1.1",
+    "chess.js": "^1.4.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "@material-symbols/svg-400": "^0.51.0",
+    "ionicons": "^8.1.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  }
+}
