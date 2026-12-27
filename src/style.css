@@ -65,8 +65,7 @@ main { overflow-x: clip; max-width: 480px; min-height: 100dvh; margin: 0 auto; p
 .features .icon { width: 32px; height: 32px; color: var(--tint-text); }
 .features h2 { font-size: 1.0625rem; font-weight: 600; }
 .features .detail { font-size: 0.9375rem; }
-.credit { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: auto; padding-top: 8px; }
-.credit a { padding: 13px 0; color: var(--tint-text); text-decoration: none; }
+.credit { margin-top: auto; padding: 21px 0 13px; }
 .teams { display: grid; gap: 10px; margin: 16px 0; }
 .teams h2 { padding: 0 16px 6px; }
 /* One cell for each team: partners sit side by side, each at one end of a board. */
