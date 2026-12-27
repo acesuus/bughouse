@@ -71,7 +71,7 @@ function bughouse(): HTMLElement[] {
     feature('captures', 'Captures change hands', 'Take a piece and your partner can drop it on their board.'),
     feature('timer', '3 minutes each', 'Your team loses if either of you runs out of time.')))
   // The GPL requires offering players the source.
-  const credit = h('footer', { class: 'detail credit' }, h('p', {}, 'Developer: Kert Ombion'), h('a', { href: 'https://github.com/acesuus/bughouse', target: '_blank', rel: 'noopener' }, 'Source code'))
+  const credit = h('footer', { class: 'detail credit' }, h('p', {}, 'Developer: acesuus'), h('a', { href: 'https://github.com/acesuus/bughouse', target: '_blank', rel: 'noopener' }, 'Source code'))
   const lobby = h('section', { class: 'lobby' }, h('h1', { class: 'large-title' }, 'Bughouse'), intro, notice, start, table, credit)
 
   function sit(seat: Seat) {
