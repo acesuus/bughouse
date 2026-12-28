@@ -4,6 +4,11 @@ import type { Room } from './index'
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>
   LOBBY: DurableObjectNamespace<Lobby>
+  /** Secrets for Cloudflare's relay, which carries voices. Without them there is no voice chat. */
+  TURN_KEY_ID?: string
+  TURN_KEY_API_TOKEN?: string
+  /** Only for `npm start`: connects voices without the relay, which shows partners each other's address. */
+  VOICE_DIRECT?: string
 }
 
 /** Opens a connection that lets the object sleep while nobody says anything. */
@@ -14,10 +19,17 @@ export function accept(ctx: DurableObjectState, most: number): Response {
   return new Response(null, { status: 101, webSocket: client })
 }
 
+const MAX_LENGTH = 200
+/** Descriptions of a voice connection are long. */
+const MAX_VOICE_LENGTH = 10_000
+
 /** What a phone sent, or null after closing the connection because it makes no sense. */
 export function read(ws: WebSocket, data: string | ArrayBuffer): Record<string, unknown> | null {
   try {
-    if (typeof data === 'string' && data.length <= 200) return Object(JSON.parse(data))
+    if (typeof data === 'string' && data.length <= MAX_VOICE_LENGTH) {
+      const message = Object(JSON.parse(data))
+      if (data.length <= MAX_LENGTH || message.t === 'voice') return message
+    }
   } catch {
     // Closed below.
   }

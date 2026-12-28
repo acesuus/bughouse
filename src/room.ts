@@ -1,7 +1,7 @@
 import type { LobbyNews, LobbyState } from './lobby'
-import type { Rules, Seat, View } from './rules'
+import type { Rules, Saying, Seat, View, Voice } from './rules'
 
-type Message = { t: 'sit'; seat: Seat; name: string } | { t: 'leave' | 'ready' | 'resign' | 'bots' } | { t: 'seatBot'; seat: Seat; on: boolean } | { t: 'bot'; seat: Seat; fen: string; move: string } | { t: 'move'; move: string } | { t: 'rule'; rule: keyof Rules; on: boolean }
+type Message = { t: 'sit'; seat: Seat; name: string } | { t: 'leave' | 'ready' | 'resign' | 'bots' } | { t: 'seatBot'; seat: Seat; on: boolean } | { t: 'bot'; seat: Seat; fen: string; move: string } | { t: 'move'; move: string } | { t: 'say'; what: Saying } | ({ t: 'voice' } & Voice) | { t: 'rule'; rule: keyof Rules; on: boolean }
 
 const TOKEN = 'bughouse-token'
 const NAME = 'bughouse-name'

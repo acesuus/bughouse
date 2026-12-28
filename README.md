@@ -18,7 +18,7 @@ npm start
 
 Then open http://localhost:8787. Each player needs their own browser or a private window, because a browser remembers its seat.
 
-To play on phones on the same Wi-Fi, run `npm start -- --ip 0.0.0.0` and open `http://<your computer's address>:8787` on each phone.
+To play on phones on the same Wi-Fi, run `npm start -- --ip 0.0.0.0` and open `http://<your computer's address>:8787` on each phone. Voice chat isn't there then, because browsers only allow the microphone on `localhost` and `https` addresses.
 
 ## Put it online
 
@@ -30,6 +30,16 @@ npx wrangler login
 
 ```bash
 npm run deploy
+```
+
+Voice chat stays hidden online until you create a TURN key in the Cloudflare dashboard, under Realtime. Save its ID and secret with these commands. Voices use about 9 MB for a full match, and [the first 1,000 GB a month are free](https://developers.cloudflare.com/realtime/sfu/pricing/).
+
+```bash
+npx wrangler secret put TURN_KEY_ID
+```
+
+```bash
+npx wrangler secret put TURN_KEY_API_TOKEN
 ```
 
 If you use another address, change it in `index.html`, `public/robots.txt` and `public/sitemap.xml` too. Search engines and link previews use it.
@@ -54,6 +64,8 @@ If you use another address, change it in `index.html`, `public/robots.txt` and `
 | Bots | `src/bot.ts` |
 | Rating formula and messages of the lobby | `src/lobby.ts` |
 | Connection, with rejoining | `src/room.ts` |
+| Voice chat | `src/voice.ts` |
+| What the pieces do when a game ends | `src/celebrate.ts` |
 | Lobby and game | `src/main.ts` |
 
 The phones only show the game. The server checks every move and keeps the clocks. A room is a Cloudflare Durable Object that sleeps between moves. It stores the players' names and the game, and deletes them after a day without use.
@@ -61,6 +73,12 @@ The phones only show the game. The server checks every move and keeps the clocks
 A profile is a name and a secret kept in the player's browser, so it stays on that device and is lost when its data is cleared. The server keeps a rating for each secret, without the name. Ratings start at 1500 and change by Elo, up to 32 points a game, using the average of each team. Only games from "Find a Match" count, while the same four play. Games with bots never do. Someone is listed as online after using "Find a Match" or "Find Players", until they close the app or start a game. Names aren't checked or unique.
 
 When someone has waited 20 seconds, bots take the empty seats. Bots think on the phones of the players, so they cost the server nothing: every phone answers for them, and the server plays the first legal answer. A player could answer badly on purpose for an opposing bot, which is why those games aren't rated.
+
+During a match, a tap on the other board shows it large, and partners can ask each other for a piece or say "Wait", "Go", "Trade" or "Don't trade". The server passes that on to the partner only and keeps nothing. Moves and drops made before your turn are played as soon as it comes. Sounds are made in `src/sound.ts`, and the profile has a switch for them.
+
+Partners who came with a link or an invitation can talk, once both have tapped the microphone. They can start while the seats fill up. Either one ends it for both. The voices go through Cloudflare's relay, so partners don't learn each other's address, and nothing is recorded. With `npm start` they go directly from browser to browser. Players from "Find a Match" can't talk.
+
+A bot that partners a player named "ACE" (`STRONG_PARTNER` in `src/rules.ts`) is very strong. It uses Fairy-Stockfish on that player's phone, and the server only listens to that phone for it.
 
 `npm test` checks the rules, the bots and the rating formula. While `npm start` runs, this plays matches with four simulated players and tries the lobby (add `timeout` to also wait three minutes for a clock to run out):
 
@@ -72,4 +90,4 @@ node scripts/play-room.mjs
 
 ## Licence
 
-GPL-3.0-or-later; see [LICENSE](LICENSE). The board, [chessground](https://github.com/lichess-org/chessground), is GPL, so the app has to be too: people who use it must be able to get its source code. Also uses [chess.js](https://github.com/jhlywa/chess.js) (BSD-2-Clause) and [Phosphor](https://github.com/phosphor-icons/core) icons (MIT). The chess pieces in `src/pieces` were drawn for this app.
+GPL-3.0-or-later; see [LICENSE](LICENSE). The board, [chessground](https://github.com/lichess-org/chessground), is GPL, so the app has to be too: people who use it must be able to get its source code. So is [Fairy-Stockfish](https://github.com/fairy-stockfish/fairy-stockfish.wasm), the engine of the strong bot. Also uses [chess.js](https://github.com/jhlywa/chess.js) (BSD-2-Clause) and [Phosphor](https://github.com/phosphor-icons/core) icons (MIT). The chess pieces in `src/pieces` were drawn for this app.

@@ -75,6 +75,7 @@ main > .guide { margin-top: 100dvh; }
 .profile > :is(.opponent, .detail) { grid-column: 2; }
 .profile .rating { grid-area: 1 / 3 / span 2; font: 700 1.375rem/1 var(--rounded); font-variant-numeric: tabular-nums; }
 .practice { margin-top: 6px; }
+.voice { margin-top: 8px; }
 .home { display: grid; gap: 2px; margin-top: 12px; }
 .search { display: grid; justify-items: center; gap: 4px; margin-top: 12px; padding: 18px 16px 16px; text-align: center; }
 .search h2 { font-size: 1.0625rem; font-weight: 600; }
@@ -120,7 +121,7 @@ main > .guide { margin-top: 100dvh; }
 .headline .detail { line-height: 1.25; }
 /* One line, so news during a game doesn't move the board. */
 .headline:not(.over) .detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.partner { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 12px; margin: 0 -8px; padding: 8px; }
+.partner { display: grid; grid-template-columns: var(--peek) minmax(0, 1fr); gap: 12px; margin: 0 -8px; padding: 8px; }
 .partner .mini-board { border-radius: 12px; }
 .beside { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
 .seat { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; align-items: center; column-gap: 8px; min-height: 42px; }
@@ -133,6 +134,14 @@ main > .guide { margin-top: 100dvh; }
 .seat .face ~ .opponent, .seat .face ~ .pocket-row { grid-column: 2; }
 .seat .face:has(~ .pocket-row:empty) { grid-row: 1; }
 .seat .face ~ .time { grid-column: 3; }
+/* Your microphone, beside your clock so it stays there after the game. */
+.seat:has(.mic:not([hidden])) { grid-template-columns: 32px minmax(0, 1fr) 44px auto; }
+.seat .mic { grid-area: 1 / 3 / span 2; margin-block: -1px; }
+.seat .mic:not([hidden]) ~ .time { grid-column: 4; }
+.mic.on { background: var(--tint); color: #fff; }
+.mic.asked { background: var(--tint); color: #fff; animation: ask 1s ease-in-out infinite alternate; }
+.mic.waiting .icon { animation: ask 1s ease-in-out infinite alternate; }
+@keyframes ask { to { opacity: 0.45; } }
 .time { grid-area: 1 / 2 / span 2; min-width: 70px; padding: 0 8px; border-radius: 10px; background: var(--fill); color: var(--label-2); font: 600 1.25rem/32px var(--rounded); font-variant-numeric: tabular-nums; text-align: center; }
 .time.active { background: var(--label); color: var(--bg); }
 .ours .time.active { background: var(--tint); color: #fff; }
@@ -140,21 +149,62 @@ main > .guide { margin-top: 100dvh; }
 .time.low.active { background: var(--red); color: #fff; }
 .pocket-row { grid-column: 1; display: flex; gap: 3px; font-size: 0.6875rem; line-height: 17px; font-weight: 700; }
 .pocket-row:empty { display: none; }
-.pocket-row:empty + .time { grid-row: 1; }
+.pocket-row:empty ~ :is(.mic, .time) { grid-row: 1; }
 /* The colour of a light square, so pieces of both colours show up. */
 .pocket-row > span { display: flex; align-items: center; min-width: 0; padding: 0 2px; border-radius: 5px; background: var(--square-light); color: #000; }
 .beside .pocket-row { gap: 2px; }
 .beside .pocket-row > span { padding: 0 1px; }
 /* Shrinks when a player holds many kinds of piece. */
 .pocket-row .cg-wrap { display: block; width: 17px; min-width: 0; aspect-ratio: 1; }
-/* Shrinks on short screens, so the pocket always fits below. */
-.board { --size: min(100vw, 480px, max(248px, calc(100svh - 300px - var(--safe-top) - var(--safe-bottom)))); position: relative; width: var(--size); height: var(--size); margin-inline: calc(50% - var(--size) / 2); }
+/* The board shrinks on short screens, so the pocket always fits below. On tall ones the partner's board takes what is left. */
+.match {
+  --room: calc(100svh - var(--safe-top) - var(--safe-bottom));
+  /* On small phones it is smaller, because a tap shows it large. */
+  --least: clamp(96px, calc(var(--room) - 540px), 124px);
+  --size: min(100vw, 480px, max(248px, calc(var(--room) - 176px - var(--least))));
+  --peek: clamp(var(--least), calc(var(--room) - 178px - var(--size)), 176px);
+}
+.board { position: relative; width: var(--size); height: var(--size); margin-inline: calc(50% - var(--size) / 2); }
+/* Over your board: the countdown, and the result. */
+.board > .cg-wrap { width: 100%; height: 100%; }
+.ready, .result { position: absolute; z-index: 5; left: 50%; top: 50%; translate: -50% -50%; }
+.ready { display: grid; place-items: center; align-content: center; gap: 2px; width: 148px; height: 148px; border-radius: 50%; background: rgba(0, 0, 0, 0.78); color: #fff; font-size: 0.9375rem; font-weight: 600; pointer-events: none; }
+.ready b { font: 700 4.25rem/1 var(--rounded); font-variant-numeric: tabular-nums; }
+.result { width: min(330px, 100% - 24px); overflow: hidden; border-radius: 22px; background: var(--cell); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 18px 50px rgba(0, 0, 0, 0.45); animation: arrive 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes arrive { from { opacity: 0; transform: translateY(28px); } }
+/* The king stands on the edge, or lies on it. */
+.result-top { position: relative; overflow: hidden; padding: 18px 104px 18px 18px; background: #55637b; color: #fff; }
+.won .result-top { background: var(--tint); }
+.result h2 { white-space: nowrap; font-size: 1.875rem; line-height: 1.1; font-weight: 700; letter-spacing: -0.025em; }
+.result p { margin-top: 3px; font-size: 0.9375rem; line-height: 1.25; overflow-wrap: anywhere; }
+.result-king { position: absolute; right: 12px; bottom: -7px; width: 88px; height: 88px; }
+.result-king .cg-wrap { display: block; width: 100%; height: 100%; transform-origin: 50% 92%; animation: land 0.5s 0.2s cubic-bezier(0.4, 0, 0.7, 1) both; }
+.result:not(.won) .result-king .cg-wrap { transform: translate(-6px, 3px) rotate(90deg); transform-origin: 50% 50%; animation: lie 0.7s 0.2s ease-in both; }
+@keyframes land { 0% { transform: translateY(-110px); } 65% { transform: none; } 78% { transform: scale(1.08, 0.88); } 100% { transform: none; } }
+@keyframes lie { 0% { transform: none; } 25% { transform: rotate(-6deg); } 80% { transform: translate(-6px, 3px) rotate(90deg); } 90% { transform: translate(-6px, 0) rotate(85deg); } 100% { transform: translate(-6px, 3px) rotate(90deg); } }
+.result ul { padding: 4px 18px; list-style: none; }
+.result li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; align-items: center; column-gap: 12px; min-height: 46px; padding: 5px 0; }
+.result li + li { border-top: 1px solid var(--separator); color: var(--label-2); }
+.result li .opponent, .result li .detail { grid-column: 1; }
+.result li b { grid-area: 1 / 2 / span 2; font: 700 1.625rem/1 var(--rounded); font-variant-numeric: tabular-nums; }
+.result li:not(:has(.detail)) b { grid-row: 1; }
+.result-close { display: block; width: 100%; min-height: 44px; border-top: 1px solid var(--separator); color: var(--tint-text); }
+.result-close:active { background: var(--fill); }
+.result-close:focus-visible { outline-offset: -3px; border-radius: 0 0 22px 22px; }
+.board > .cg-wrap { transition: filter 0.6s; }
+.lost .board > .cg-wrap { filter: grayscale(1) brightness(0.8); }
+/* The result says it already. Kept for screen readers. */
+.match:has(.result:not([hidden])) .partner .headline { opacity: 0; }
+.sky { position: fixed; z-index: 4; inset: 0; overflow: hidden; pointer-events: none; }
+.sky > span { position: absolute; top: 0; display: block; will-change: transform; }
 .hand { display: flex; align-items: center; gap: 8px; margin: 4px -8px 0; }
+/* Beside the pocket. */
+.tools { display: flex; gap: 8px; }
 /* One rail in the colour of the board, so pieces of both colours show up. */
 .pocket { flex: 1; display: grid; grid-template-columns: repeat(5, 1fr); padding: 0 4px; border-radius: 18px; background: var(--square-dark); }
 /* No scrolling from here, so a piece can be dragged onto the board. */
 .pocket-piece { position: relative; display: grid; place-items: center; height: 54px; border-radius: 14px; touch-action: none; -webkit-touch-callout: none; }
-.pocket-piece .cg-wrap { display: block; width: 44px; height: 44px; pointer-events: none; }
+.pocket-piece .cg-wrap { display: block; width: min(44px, 100%); aspect-ratio: 1; pointer-events: none; }
 .pocket-piece[aria-disabled='true'] { cursor: default; }
 .pocket-piece[aria-disabled='true'] .cg-wrap { opacity: 0.22; }
 .pocket-piece[aria-pressed='true'] { background: var(--square-light); box-shadow: inset 0 0 0 3px var(--tint); }
@@ -162,17 +212,85 @@ main > .guide { margin-top: 100dvh; }
 .pocket-piece b:empty { display: none; }
 .actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 6px; }
 .actions .button { padding-inline: 8px; }
-/* A phone held sideways: the board on the left, everything else beside it. */
+/* In front of the falling pieces. */
+.match > .actions { position: relative; z-index: 5; }
+/* Quick words to the partner, just above the pocket. */
+.phrases { inset: auto 0 var(--above); width: min(464px, calc(100vw - 16px)); margin: 0 auto; padding: 10px; border: 0; border-radius: 24px; background: var(--cell); color: var(--label); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35); }
+.phrases p { padding: 0 6px 6px; }
+.wanted, .words { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+.words { grid-auto-columns: auto; margin-top: 6px; }
+.saying { display: grid; place-items: center; min-height: 48px; border-radius: 14px; background: var(--fill); font-size: 0.9375rem; font-weight: 600; }
+.wanted .saying { background: var(--square-dark); }
+.saying .cg-wrap { display: block; width: 40px; height: 40px; }
+.saying:active { opacity: 0.55; }
+.headline.said b { color: var(--tint-text); animation: said 0.35s ease-out; transform-origin: left; }
+@keyframes said { from { transform: scale(1.18); } }
+/* The other board, on the whole screen. */
+.partner-board { display: block; width: 100%; border-radius: 12px; }
+.partner-board:active { opacity: 0.7; }
+.large { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: var(--safe-top) 16px calc(var(--safe-bottom) + 6px); border-radius: 0; background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.large[open] { display: grid; grid-template-columns: minmax(0, 448px); align-content: center; justify-content: center; gap: 6px; }
+.big-board { --size: min(100vw, 480px, calc(100svh - 290px - var(--safe-top) - var(--safe-bottom))); width: var(--size); margin-inline: calc(50% - var(--size) / 2); }
+.large .mine { margin-top: 12px; padding: 12px; }
+.large .mine .button { margin-top: 8px; }
+/* The result needs a second line. */
+.match:has(> .hand[hidden]) { --least: clamp(112px, calc(var(--room) - 540px), 124px); }
+/* A phone held sideways: your board, the pocket beside it for your thumb, then everything else. */
 @media (orientation: landscape) and (max-height: 500px) {
-  main:has(> .match:not([hidden])) { max-width: 760px; }
-  .match:not([hidden]) { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: repeat(4, auto) 1fr; column-gap: 16px; }
-  .match > * { grid-column: 2; }
-  .match > .board { --size: max(200px, calc(100svh - var(--safe-top) - var(--safe-bottom) - 14px)); grid-area: 1 / 1 / -1 / 1; margin: 0; }
-  .partner, .hand { margin-inline: 0; }
+  /* Before a game: what to look at on the left, what to tap on the right. */
+  main { max-width: 760px; }
+  .lobby { display: grid; grid-template-columns: 1fr 1fr; align-content: start; column-gap: 20px; }
+  .lobby > * { grid-column: 1 / -1; }
+  .lobby > .demo { grid-area: 2 / 1 / span 2; align-self: start; margin-top: 16px; }
+  .lobby > .profile { grid-area: 2 / 2; }
+  .lobby > :is(.home, .search) { grid-area: 3 / 2; align-self: start; }
+  .lobby > div:has(> .teams) { display: grid; grid-template-columns: subgrid; align-items: center; }
+  .lobby .teams { grid-row: span 3; }
+  .lobby .teams .boards { display: none; }
+  main:has(> .match:not([hidden])) { max-width: none; min-height: 0; padding-bottom: var(--safe-bottom); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  .match {
+    --size: max(200px, calc(var(--room) - 14px));
+    --side: calc(100vw - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right)) - var(--size) - 76px);
+    --peek: clamp(96px, calc(var(--side) - 158px), calc(var(--size) - 112px));
+  }
+  .match:not([hidden]) { display: grid; grid-template-columns: auto 52px minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto auto; column-gap: 12px; margin-top: 6px; }
+  .match > * { grid-column: 3 / -1; }
+  .match > .board { grid-area: 1 / 1 / -1 / 1; margin: 0; }
+  .match > .seat { grid-row: 1; }
+  .match > .partner { grid-row: 2; align-self: center; margin: 0; }
+  .match > .board ~ .seat { grid-area: 3 / 3; }
+  /* The pocket gets the full height, and the buttons go beside your name. */
+  .match > .hand { display: contents; }
+  .hand > .pocket { grid-area: 1 / 2 / -1 / 2; height: var(--size); }
+  .hand > .tools { grid-area: 3 / 4; }
+  /* Your name has no room for the microphone here, so it goes to the top corner. */
+  .match { position: relative; }
+  .match .mic { position: absolute; top: 0; right: 0; margin: 0; }
+  .match:has(.mic:not([hidden])) > .seat { grid-template-columns: 32px minmax(0, 1fr) auto; }
+  .match .mic:not([hidden]) ~ .time { grid-column: 3; }
+  .match:has(.mic:not([hidden])) > .seat:not(.board ~ .seat) { padding-right: 52px; }
+  @media (max-width: 700px) {
+    .match:not(:has(> .hand[hidden])) > .board ~ .seat { grid-template-columns: 0 minmax(0, 1fr) auto; column-gap: 4px; }
+    .match:not(:has(> .hand[hidden])) > .board ~ .seat .face { visibility: hidden; }
+  }
+  .match > .actions { grid-row: 4; }
+  /* The buttons after a game take the place of the pocket. */
+  .match:has(> .hand[hidden]) { --peek: clamp(96px, calc(var(--side) - 94px), calc(var(--size) - 168px)); grid-template-columns: auto minmax(0, 1fr); }
+  .match:has(> .hand[hidden]) > :not(.board) { grid-column: 2 / -1; }
+  .pocket { grid-template: repeat(5, minmax(0, 1fr)) / 100%; padding: 4px 0; }
+  .pocket-piece { height: auto; min-height: 0; }
+  .pocket-piece .cg-wrap { width: auto; height: min(44px, 100%); }
+  .phrases { inset: auto max(12px, env(safe-area-inset-right)) 8px auto; width: 340px; margin: 0; }
+  .words { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
+  .large[open] { grid-template-columns: auto minmax(0, 300px); grid-template-rows: auto 1fr auto; column-gap: 20px; justify-content: center; padding-block: 6px; }
+  .big-board { --size: calc(100svh - 12px - var(--safe-top) - var(--safe-bottom)); grid-area: 1 / 1 / -1 / 1; margin: 0; }
+  .large > :not(.big-board) { grid-column: 2; }
+  .large .mine { grid-row: 3; margin: 0; }
+  .large .big-board + .seat { grid-row: 2; align-self: start; }
 }
 
 /* Boards */
-:is(.pocket-row, .pocket-piece, .piece-choice, .takeable) piece { position: static; display: block; width: 100%; height: 100%; }
+:is(.pocket-row, .pocket-piece, .piece-choice, .takeable, .saying, .result-king, .sky) piece { position: static; display: block; width: 100%; height: 100%; }
 .mini-board { position: relative; display: block; overflow: hidden; width: 100%; height: auto; aspect-ratio: 1; background: var(--squares); }
 .mini-board > * { position: absolute; width: 12.5%; height: 12.5%; }
 .mini-board > .fallen { transform: rotate(90deg); }
@@ -181,6 +299,8 @@ cg-board { background: var(--squares); }
 cg-board square.move-dest { background: radial-gradient(rgba(0, 0, 0, 0.26) 21%, transparent 22%); cursor: pointer; }
 cg-board square.oc.move-dest { background: radial-gradient(transparent 0 78%, rgba(0, 0, 0, 0.26) 79%); }
 cg-board square.last-move { background-color: rgba(255, 204, 0, 0.45); }
+/* A move or drop that waits for your turn. */
+cg-board square.current-premove { background-color: rgba(0, 113, 236, 0.45); box-shadow: inset 0 0 0 3px rgba(0, 98, 206, 0.9); }
 cg-board square.selected { background-color: rgba(0, 113, 236, 0.45); }
 cg-board square.check { background: radial-gradient(rgba(255, 56, 60, 0.95) 0, rgba(222, 51, 42, 0.6) 45%, transparent 85%); }
 /* Keep coordinates inside the squares. By default the file letters overhang the board and widen the page. */

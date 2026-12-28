@@ -15,6 +15,13 @@ export const opponentOf = (seat: Seat) => (seat ^ 1) as Seat
 export const partnerOf = (seat: Seat) => (3 - seat) as Seat
 export const sameTeam = (a: Seat, b: Seat) => a === b || a === partnerOf(b)
 
+/** Bots that partner a player with this name are very strong. */
+const STRONG_PARTNER = 'ace'
+export const isStrongBot = (seats: ({ name: string; bot?: boolean } | null)[], seat: Seat) => {
+  const partner = seats[partnerOf(seat)]
+  return Boolean(seats[seat]?.bot && partner && !partner.bot && partner.name.trim().toLowerCase() === STRONG_PARTNER)
+}
+
 /** What the players of a match can choose. */
 export interface Rules {
   /** A promoted pawn is swapped for a piece from the partner's opponent. */
@@ -45,9 +52,19 @@ export interface Game {
   over: { loser: Seat; reason: 'checkmate' | 'time' | 'resigned' } | null
 }
 
+/** What partners can say to each other with one tap. */
+export const SAYINGS = {
+  p: 'Need a pawn', n: 'Need a knight', b: 'Need a bishop', r: 'Need a rook', q: 'Need a queen',
+  wait: 'Wait', go: 'Go', trade: 'Trade', keep: 'Don’t trade',
+} as const
+export type Saying = keyof typeof SAYINGS
+
 type ShownTable = Omit<Table, 'promoted' | 'since'>
 
 /** What the server tells each player. */
+/** What partners' phones tell each other to connect their voices. `ice` is how to reach each other, and comes from the server. */
+export interface Voice { on?: boolean; offer?: string; answer?: string; ice?: { urls: string[]; username?: string; credential?: string }[] }
+
 export interface View {
   /** `change` is what the last game did to a rating. Only matches the lobby put together have ratings. */
   seats: ({ name: string; ready: boolean; online: boolean; bot?: boolean; rating?: number; change?: number } | null)[]
@@ -58,6 +75,12 @@ export interface View {
   rules: Rules
   /** `left` is counted down to the moment this was sent. */
   game: (Pick<Game, 'over' | 'rules'> & { tables: [ShownTable, ShownTable]; startsIn: number }) | null
+  /** Something you or your partner just said. */
+  said?: { from: Seat; what: Saying }
+  /** Partners can use voice chat here. */
+  canVoice: boolean
+  /** Only your partner's phone sent this, to connect your voices. */
+  voice?: Voice
   /** Your last message wasn't allowed. */
   refused?: boolean
 }

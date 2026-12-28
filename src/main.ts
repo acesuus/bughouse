@@ -5,13 +5,17 @@ import { Chessground } from '@lichess-org/chessground'
 import type { Api } from '@lichess-org/chessground/api'
 import type { Key, Role } from '@lichess-org/chessground/types'
 import { Chess, type PieceSymbol, type Square } from 'chess.js'
-import { afterDrop, boardOf, colorOf, dropSquares, opponentOf, partnerOf, sameTeam, SEATS, sideOf, stealSquares, TIME_MS, turnOf, type Rules, type Seat, type View } from './rules'
+import { afterDrop, boardOf, colorOf, dropSquares, isStrongBot, opponentOf, partnerOf, sameTeam, SAYINGS, SEATS, sideOf, stealSquares, TIME_MS, turnOf, type Rules, type Saying, type Seat, type View } from './rules'
 import { botMove } from './bot'
+import { strongMove, wakeEngine } from './engine'
 import { BOTS_AFTER_MS, newCode, type LobbyNews, type LobbyState } from './lobby'
 import { clearMatch, joinLobby, joinRoom, loadMatch, loadName, saveMatch, saveName } from './room'
+import { shower, topple, wave } from './celebrate'
 import { confirmDanger, h, openDialog, toast } from './dom'
 import { icon } from './icons'
 import { miniBoard, place } from './miniboard'
+import { allowSound, cue, isQuiet, setQuiet, setTalking } from './sound'
+import { canTalk, makeVoice, type VoiceState } from './voice'
 import { boardMove, destsOf, positionText, promotionChoices, sideName } from './moves'
 
 const POCKET = [['p', 'pawn'], ['n', 'knight'], ['b', 'bishop'], ['r', 'rook'], ['q', 'queen']] as const
@@ -90,7 +94,9 @@ function bughouse(): HTMLElement[] {
     rule('dropMate', 'Direct mate', 'A dropped piece can give checkmate.'),
   ]
   const ruleList = h('section', { class: 'rules' }, h('h2', { class: 'detail' }, 'Rules'), h('div', { class: 'cell' }, ...rules.map((r) => r.row)))
-  const table = h('div', {}, teams, h('div', { class: 'actions' }, invite, players), ruleList, exit)
+  /** Friends can already talk while the seats fill up. */
+  const talkFirst = h('button', { type: 'button', class: 'button tonal voice', hidden: true, onclick: () => toggleVoice() })
+  const table = h('div', {}, teams, h('div', { class: 'actions' }, invite, players), talkFirst, ruleList, exit)
   const intro = demo()
   const features = h('ul', { class: 'features' },
     feature('users', 'Two against two', 'You and your partner each play on your own board.'),
@@ -124,8 +130,14 @@ function bughouse(): HTMLElement[] {
   /** Asks for a name. Gives an empty one when that is cancelled. */
   async function editProfile(): Promise<string> {
     const input = h('input', { id: 'player-name', type: 'text', required: true, pattern: '.*\\S.*', title: 'Enter a name', maxlength: 20, value: loadName(), autocomplete: 'nickname', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done' })
+    const sound = h('input', { id: 'sound', type: 'checkbox', role: 'switch', checked: !isQuiet(), onchange: () => {
+      setQuiet(!sound.checked)
+      allowSound()
+      cue('piece')
+    } })
     const answer = await openDialog('sheet', 'Your Profile', 'Other players see your name and rating.', [
       h('div', { class: 'field cell' }, h('label', { for: 'player-name' }, 'Name'), input),
+      h('label', { class: 'rule field cell', for: 'sound' }, h('span', {}, 'Sound and vibration'), sound),
       h('button', { value: 'save', class: 'button' }, 'Save'),
       h('button', { value: '', class: 'button plain', formnovalidate: true }, 'Cancel'),
     ])
@@ -261,7 +273,7 @@ function bughouse(): HTMLElement[] {
     }
     table.hidden = !room
     notice.hidden = !room
-    notice.textContent = !connected ? 'Connecting…' : view?.you == null ? 'Choose a seat.' : 'Invite friends or add bots. The game starts when every seat is taken.'
+    notice.textContent = !connected ? 'Connecting…' : voiceState === 'asked' ? `${partnerName()} wants to talk with you.` : view?.you == null ? 'Choose a seat.' : 'Invite friends or add bots. The game starts when every seat is taken.'
     ruleList.hidden = !view || !SHOW_RULES
     if (!view) return teams.replaceChildren()
     for (const { name, box } of rules) {
@@ -319,11 +331,24 @@ function bughouse(): HTMLElement[] {
     return { root: h('div', { class: 'seat' }, face, name, pocket, clock), face, name, pocket, clock }
   }
   const strips = { them: strip(true), me: strip(true), partner: strip(), rival: strip() }
-  const partnerBoard = h('div', { class: 'partner-board' })
+  const partnerBoard = h('button', { type: 'button', class: 'partner-board', 'aria-label': 'Show the other board large', onclick: () => large.showModal() })
   const headline = h('b')
   const reason = h('span', { class: 'detail' })
   const status = h('p', { class: 'headline', role: 'status' }, headline, ' ', reason)
-  const board = h('div', { class: 'board' })
+  const squares = h('div')
+  const count = h('b')
+  const youPlay = h('span')
+  /** Counts down over your board, before the first move. */
+  const ready = h('div', { class: 'ready', 'aria-hidden': 'true', hidden: true }, count, youPlay)
+  const resultKing = h('div', { class: 'result-king', 'aria-hidden': 'true' })
+  const resultTitle = h('h2')
+  const resultText = h('p')
+  const resultTeams = h('ul')
+  /** How it ended, over your board. The line beside the other board says the same to screen readers. */
+  const result = h('div', { class: 'result', hidden: true },
+    h('div', { class: 'result-top' }, resultTitle, resultText, resultKing), resultTeams,
+    h('button', { type: 'button', class: 'result-close', onclick: () => { ended = false; drawGame() } }, 'View Board'))
+  const board = h('div', { class: 'board' }, squares, ready, result)
   const position = h('p', { class: 'sr-only' })
   const pocket = POCKET.map(([type, role]) => {
     const count = h('b', { 'aria-hidden': 'true' })
@@ -333,7 +358,7 @@ function bughouse(): HTMLElement[] {
       pressedAt = event.timeStamp
       hold(held === type ? null : type)
       const seat = view!.you!
-      if (myTurn()) ground!.dragNewPiece({ role, color: sideName(colorOf(seat)) }, event as MouseEvent)
+      if (running()) ground!.dragNewPiece({ role, color: sideName(colorOf(seat)) }, event as MouseEvent)
     }
     button.addEventListener('touchstart', press, { passive: true })
     button.addEventListener('mousedown', press)
@@ -344,6 +369,23 @@ function bughouse(): HTMLElement[] {
     return { type, role, button, count }
   })
   const pocketBar = h('div', { class: 'pocket', role: 'group', 'aria-label': 'Pieces you can drop' }, ...pocket.map((p) => p.button))
+  const say = (what: Saying, ...label: (Node | string)[]) =>
+    h('button', { type: 'button', class: 'saying', 'aria-label': SAYINGS[what], onclick: () => {
+      phrases.hidePopover()
+      send({ t: 'say', what })
+    } }, ...label)
+  /** iPhones have it since iOS 17. */
+  const canPopOver = 'popover' in HTMLElement.prototype
+  const wanted = h('div', { class: 'wanted' })
+  /** Opens above the pocket. A tap anywhere else closes it, and still counts there. */
+  const phrases = h('div', { class: 'phrases', popover: 'auto', role: 'group', 'aria-label': 'Tell your partner' },
+    h('p', { class: 'detail' }, 'Ask your partner for'), wanted,
+    h('div', { class: 'words' }, ...(['wait', 'go', 'trade', 'keep'] as const).map((what) => say(what, SAYINGS[what]))))
+  const talk = h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Tell your partner', 'aria-haspopup': 'true', onclick: () => {
+    wanted.replaceChildren(...POCKET.map(([type, role]) => say(type, art(role, seat()))))
+    phrases.style.setProperty('--above', `${innerHeight - hand.getBoundingClientRect().top + 6}px`)
+    phrases.showPopover()
+  } }, icon('chat'))
   const resign = h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Resign', onclick: () => void giveUp() }, icon('flag'))
   const again = h('button', { type: 'button', class: 'button', onclick: () => send({ t: 'ready' }) })
   const change = h('button', { type: 'button', class: 'button tonal', onclick: () => {
@@ -351,12 +393,23 @@ function bughouse(): HTMLElement[] {
     leaveRoom()
     void findMatch()
   } })
+  const hand = h('div', { class: 'hand' }, pocketBar, h('div', { class: 'tools' }, talk, resign))
+  const toggleVoice = () => (voice.isOn() ? voice.stop() : void voice.start())
+  const micButton = h('button', { type: 'button', class: 'icon-button mic', hidden: true, onclick: toggleVoice })
+  strips.me.clock.before(micButton)
   const after = h('div', { class: 'actions' }, again, change)
+  /** The other board on the whole screen, live. A tap anywhere goes back. */
+  const bigStrips = { partner: strip(true), rival: strip(true), me: strip(true) }
+  const bigBoard = h('div', { class: 'big-board' })
+  const bigStatus = h('b')
+  const large = h('dialog', { class: 'large', 'aria-label': 'The other board', onclick: () => large.close() },
+    bigStrips.rival.root, bigBoard, bigStrips.partner.root,
+    h('div', { class: 'mine cell' }, bigStatus, bigStrips.me.root, h('button', { type: 'button', class: 'button' }, 'Back to My Board')))
   const match = h('div', { class: 'match', hidden: true },
     h('h1', { class: 'sr-only', tabindex: '-1' }, 'Bughouse game'),
     h('div', { class: 'partner cell', role: 'group', 'aria-label': 'The other board' }, partnerBoard, h('div', { class: 'beside' }, strips.rival.root, status, strips.partner.root)),
     strips.them.root, board, position, strips.me.root,
-    h('div', { class: 'hand' }, pocketBar, resign), after)
+    hand, phrases, large, after)
 
   const seat = () => view!.you ?? 0
   const mine = () => view!.game!.tables[boardOf(seat())]
@@ -410,9 +463,20 @@ function bughouse(): HTMLElement[] {
   function onSelect(key: Key) {
     const type = held
     if (!type) return
+    if (!myTurn()) return void queueMicrotask(() => plan(type, key))
     // Once the board is done with this tap.
     if (canDrop(type, key as Square)) queueMicrotask(() => drop(type, key as Square))
     else hold(null)
+  }
+
+  /** Drops the piece as soon as it is your turn, if that is still allowed then. */
+  function plan(type: PieceSymbol, key: Key) {
+    if (!running() || view!.you === null) return
+    // Tapping your own piece means you want to move that one.
+    if (ground!.state.pieces.get(key)?.color === sideName(colorOf(seat())) || (type === 'p' && /[18]/.test(key))) return hold(null)
+    ground!.cancelMove()
+    ground!.state.predroppable.current = { role: roleOf(type), key }
+    ground!.state.dom.redraw()
   }
 
   async function onBoardMove(from: Key, to: Key) {
@@ -484,10 +548,19 @@ function bughouse(): HTMLElement[] {
     fill(strips.them, opponentOf(me))
     fill(strips.partner, partner)
     fill(strips.rival, opponentOf(partner))
+    fill(bigStrips.me, me)
+    fill(bigStrips.partner, partner)
+    fill(bigStrips.rival, opponentOf(partner))
 
     const theirs = new Chess(other.fen)
-    partnerBoard.replaceChildren(miniBoard(theirs, other.last ?? undefined, colorOf(partner), game!.over && boardOf(game!.over.loser) === boardOf(partner) ? colorOf(game!.over.loser) : null))
-    pocketBar.parentElement!.hidden = you === null || Boolean(game!.over)
+    const fallen = game!.over && boardOf(game!.over.loser) === boardOf(partner) ? colorOf(game!.over.loser) : null
+    for (const place of [partnerBoard, bigBoard]) place.replaceChildren(miniBoard(theirs, other.last ?? undefined, colorOf(partner), fallen))
+    hand.hidden = you === null || Boolean(game!.over)
+    talk.hidden = !canPopOver || Boolean(seats[partner]?.bot)
+    if (hand.hidden && canPopOver) phrases.hidePopover()
+    if (game!.over) large.close()
+    listen()
+    drawResult()
     for (const p of pocket) {
       const n = table.pockets[side].split(p.type).length - 1
       // A piece has just arrived from the partner.
@@ -508,7 +581,7 @@ function bughouse(): HTMLElement[] {
       const ready = seats.filter((s) => s?.ready).length
       const waiting = Boolean(seats[me]?.ready)
       again.disabled = waiting
-      again.textContent = waiting ? `Waiting, ${ready} of 4 ready` : 'Play Again'
+      again.textContent = waiting ? `${ready} of 4 ready` : 'Play Again'
     }
     tick()
     updateChoice?.()
@@ -528,17 +601,172 @@ function bughouse(): HTMLElement[] {
       animation: { enabled: !matchMedia('(prefers-reduced-motion: reduce)').matches, duration: 120 },
       movable: { free: false, color: playing ? sideName(colorOf(me)) : undefined, dests: myTurn() ? destsOf(chess) : new Map(), rookCastle: false, events: { after: onBoardMove, afterNewPiece: (role: Role, square: Key) => drop(POCKET.find((p) => p[1] === role)![0], square as Square) } },
       premovable: { enabled: playing },
+      predroppable: { enabled: playing },
       draggable: { showGhost: true },
+      // Otherwise a tap on an empty square waits for a click, which iPhones leave out after a quick tap elsewhere.
+      blockTouchScroll: true,
       drawable: { enabled: false },
       events: { select: onSelect },
     } as const
-    if (!ground) ground = Chessground(board, config)
+    if (!ground) ground = Chessground(squares, config)
     else ground.set(config)
     ground.state.dom.bounds.clear()
     position.textContent = positionText(chess)
     showHeld()
-    if (myTurn()) ground.playPremove()
-    else if (!playing) ground.cancelPremove()
+    if (myTurn()) {
+      ground.playPremove()
+      ground.playPredrop(({ role, key }) => Boolean(afterDrop(table.fen, POCKET.find((p) => p[1] === role)![0], key as Square, game!.rules.dropMate)))
+    } else if (!playing) {
+      ground.cancelPremove()
+      ground.cancelPredrop()
+    }
+  }
+
+  /** What the last sounds were about, or null before the first view of a game, which makes none. */
+  let heard: { fen: string; pieces: number; over: boolean; low: boolean } | null = null
+
+  /** Plays a sound for what changed for you. The other board only matters when it sends you a piece. */
+  function listen() {
+    const { game, you } = view!
+    const { fen, pockets, left } = mine()
+    const before = heard
+    const over = Boolean(game!.over)
+    heard = { fen, pieces: pockets[sideOf(seat())].length, over, low: before?.low ?? left[sideOf(seat())] < LOW_MS }
+    if (!before || you === null) return
+    if (over) {
+      if (!before.over) finish(!sameTeam(game!.over!.loser, you))
+    } else if (before.over) heard.low = false
+    else if (heard.pieces > before.pieces) cue('piece')
+    else if (fen !== before.fen) cue(turnOf(fen) === sideOf(you) ? 'yourMove' : 'moved')
+  }
+
+  // ---------- The end ----------
+
+  /** The result covers the board. */
+  let ended = false
+  let ending = 0
+  let calm = () => {}
+
+  const SCORE = 'bughouse-score'
+  /** Games won by you and by them, while the same four play in this room. Kept through a reload. */
+  function score(): { four: string; us: number; them: number } {
+    const four = JSON.stringify([code, view!.you, view!.seats.map((s) => s?.name)])
+    const kept = JSON.parse(sessionStorage.getItem(SCORE) ?? 'null')
+    return kept?.four === four ? kept : { four, us: 0, them: 0 }
+  }
+
+  /** The beaten king falls first, and then comes the result. */
+  function finish(won: boolean) {
+    cue(won ? 'won' : 'lost')
+    const now = score()
+    now[won ? 'us' : 'them']++
+    sessionStorage.setItem(SCORE, JSON.stringify(now))
+    const { loser } = view!.game!.over!
+    const mineColor = sideName(colorOf(seat()))
+    // Once the board has drawn the last move.
+    ending = window.setTimeout(() => {
+      if (boardOf(loser) === boardOf(seat())) topple(squares.querySelector(`piece.king.${sideName(colorOf(loser))}`))
+      ending = window.setTimeout(() => {
+        ended = true
+        drawGame()
+        if (!won) return
+        calm = shower()
+        wave(squares.querySelectorAll<HTMLElement>(`cg-board piece.${mineColor}`))
+        wave(partnerBoard.querySelectorAll<HTMLElement>(`piece.${sideName(colorOf(partnerOf(seat())))}`))
+      }, 850)
+    }, 200)
+  }
+
+  function clearResult() {
+    clearTimeout(ending)
+    ending = 0
+    calm()
+    ended = false
+  }
+
+  function drawResult() {
+    const { over } = view!.game!
+    if (!over && (ended || ending)) clearResult()
+    const was = result.hidden
+    result.hidden = !ended
+    if (!ended) return match.classList.remove('lost')
+    const me = seat()
+    const won = !sameTeam(over!.loser, me)
+    match.classList.toggle('lost', !won)
+    result.classList.toggle('won', won)
+    // Drawn once, or its fall would start again.
+    if (was) resultKing.replaceChildren(art('king', me))
+    resultTitle.textContent = won ? 'You won' : 'You lost'
+    resultText.textContent = howEnded()
+    const { us, them } = score()
+    const { rating, change } = view!.seats[me] ?? {}
+    const team = (names: string, wins: number, about?: string) =>
+      h('li', {}, h('span', { class: 'opponent' }, names), about && h('span', { class: 'detail' }, about), h('b', {}, String(wins), h('span', { class: 'sr-only' }, ' won')))
+    const mineRow = team(`You and ${partnerName()}`, us, change === undefined ? undefined : `Your rating ${rating} (${change < 0 ? '−' : '+'}${Math.abs(change)})`)
+    const theirRow = team(`${nameOf(opponentOf(me))} and ${nameOf(partnerOf(opponentOf(me)))}`, them)
+    resultTeams.replaceChildren(mineRow, theirRow)
+  }
+
+  function howEnded(): string {
+    const { loser, reason } = view!.game!.over!
+    const who = loser === view!.you ? 'You' : nameOf(loser)
+    return reason === 'resigned' ? `${who} resigned.` : reason === 'time' ? `${who} ran out of time.` : `${who} ${who === 'You' ? 'were' : 'was'} checkmated.`
+  }
+
+  /** News from or about your partner, shown for a while. */
+  let said = { text: '', why: '', until: 0 }
+  const note = (text: string, why: string) => {
+    said = { text, why, until: Date.now() + 5000 }
+    tick()
+  }
+
+  // ---------- Voice chat ----------
+
+  /** You and your partner. When one of you changes, voice ends. */
+  let pair = ''
+  let voiceState: VoiceState = 'off'
+  const partnerName = () => nameOf(partnerOf(seat()))
+  const voice = makeVoice({
+    send: (message) => room?.send({ t: 'voice', ...message }),
+    calls: () => seat() < partnerOf(seat()),
+    change(state) {
+      const before = voiceState
+      voiceState = state
+      setTalking(voice.isOn())
+      drawMic()
+      if (match.hidden) drawLobby()
+      if (!view || !pair) return
+      if (state === 'asked') {
+        cue('message')
+        note(`${partnerName()} wants to talk`, 'Tap the microphone')
+      } else if (state === 'on') note(`Talking with ${partnerName()}`, 'Tap the microphone to stop')
+      else if (state === 'waiting') note(before === 'on' ? 'Reconnecting voice…' : before === 'asked' ? 'Connecting voice…' : `Waiting for ${partnerName()}`, before === 'off' ? 'To turn on voice too' : '')
+      else if (before !== 'asked') note('Voice chat is off', '')
+    },
+    problem(why) {
+      toast(why === 'blocked' ? 'Allow the microphone for this site in your browser’s settings to talk.' : why === 'no-mic' ? 'No microphone was found.' : 'Voice chat isn’t working right now. Try again later.')
+    },
+  })
+
+  function drawMic() {
+    micButton.hidden = talkFirst.hidden = !pair
+    micButton.className = `icon-button mic ${voiceState}`
+    micButton.replaceChildren(icon(voiceState === 'off' || voiceState === 'asked' ? 'micOff' : 'mic'))
+    micButton.setAttribute('aria-pressed', String(voice.isOn()))
+    if (!pair) return
+    micButton.setAttribute('aria-label', `Voice chat with ${partnerName()}`)
+    talkFirst.classList.toggle('tonal', voiceState !== 'asked')
+    talkFirst.replaceChildren(icon(voiceState === 'off' ? 'mic' : voiceState === 'asked' ? 'mic' : 'micOff'), { off: `Talk with ${partnerName()}`, asked: `Answer ${partnerName()}`, waiting: `Calling ${partnerName()}… Cancel`, on: `Stop Talking with ${partnerName()}` }[voiceState])
+  }
+
+  /** Ends voice when you or your partner left the seat. */
+  function checkPair() {
+    const partner = view && view.you !== null ? view.seats[partnerOf(view.you)] : null
+    const now = view?.canVoice && canTalk() && partner && !partner.bot ? `${view.you} ${partner.name}` : ''
+    if (now === pair) return
+    voice.stop()
+    pair = now
+    drawMic()
   }
 
   const seen: (string | null)[] = [null, null]
@@ -567,15 +795,15 @@ function bughouse(): HTMLElement[] {
     const { over } = view!.game!
     if (over) {
       const won = !sameTeam(over.loser, seat())
-      const who = over.loser === view!.you ? 'You' : nameOf(over.loser)
-      const how = over.reason === 'resigned' ? `${who} resigned.` : over.reason === 'time' ? `${who} ran out of time.` : `${who} ${who === 'You' ? 'were' : 'was'} checkmated.`
+      const how = howEnded()
       if (view!.you === null) return ['Game over', how]
       const { rating, change } = view!.seats[seat()] ?? {}
       return [won ? 'You won' : 'You lost', change === undefined ? how : `${how} Your rating is ${rating} (${change < 0 ? '−' : '+'}${Math.abs(change)}).`]
     }
     if (!connected) return ['Reconnecting…']
     const { steal, dropMate } = view!.game!.rules
-    if (startsIn() > 0) return [`Starts in ${Math.ceil(startsIn() / 1000)}`, SHOW_RULES ? `Stealing ${steal ? 'on' : 'off'}, direct mate ${dropMate ? 'on' : 'off'}` : undefined]
+    if (startsIn() > 0) return ['Get ready', SHOW_RULES ? `Stealing ${steal ? 'on' : 'off'}, direct mate ${dropMate ? 'on' : 'off'}` : undefined]
+    if (Date.now() < said.until) return [said.text, said.why]
     return [view!.you === null ? 'Watching' : myTurn() ? 'Your move' : 'Their move', theft()]
   }
 
@@ -586,8 +814,17 @@ function bughouse(): HTMLElement[] {
     const { game } = view
     // The pieces can move once the countdown ends.
     const early = startsIn() > 0
+    ready.hidden = !early || !running()
+    const seconds = String(Math.ceil(startsIn() / 1000))
+    if (!ready.hidden && count.textContent !== seconds) {
+      count.textContent = seconds
+      youPlay.textContent = view.you === null ? '' : `You play ${sideOf(view.you) ? 'Black' : 'White'}`
+      if (Number(seconds) <= 3) cue('count')
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) count.animate([{ transform: 'scale(1.5)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' })
+    }
     if (starting && !early) {
       starting = false
+      cue('start')
       return drawGame()
     }
     starting = early
@@ -601,14 +838,22 @@ function bughouse(): HTMLElement[] {
       s.clock.classList.toggle('low', ms < LOW_MS)
     }
     const me = seat()
+    if (heard && !heard.low && view.you !== null && running() && turnOf(mine().fen) === sideOf(me) && mine().left[sideOf(me)] - (early ? 0 : elapsed() - game.startsIn) < LOW_MS) {
+      heard.low = true
+      cue('low')
+    }
     show(strips.me, me)
     show(strips.them, opponentOf(me))
     show(strips.partner, partnerOf(me))
     show(strips.rival, opponentOf(partnerOf(me)))
+    show(bigStrips.me, me)
+    show(bigStrips.partner, partnerOf(me))
+    show(bigStrips.rival, opponentOf(partnerOf(me)))
     const [text, why = ''] = describe()
-    if (headline.textContent !== text) headline.textContent = text
+    if (headline.textContent !== text) bigStatus.textContent = headline.textContent = text
     if (reason.textContent !== why) reason.textContent = why
     status.classList.toggle('lit', myTurn() || text === 'You won')
+    status.classList.toggle('said', !game.over && Date.now() < said.until)
     status.classList.toggle('over', Boolean(game.over))
   }
 
@@ -621,6 +866,8 @@ function bughouse(): HTMLElement[] {
   function runBots() {
     for (const s of SEATS) {
       const table = view?.game?.tables[boardOf(s)]
+      const strong = Boolean(view && view.you === partnerOf(s) && isStrongBot(view.seats, s))
+      if (strong) wakeEngine().catch(() => {})
       const thinks = running() && view!.you !== null && view!.seats[s]?.bot && turnOf(table!.fen) === sideOf(s)
       const about = thinks ? `${table!.fen} ${table!.pockets[sideOf(s)]}` : ''
       const thought = thoughts[s]!
@@ -629,11 +876,13 @@ function bughouse(): HTMLElement[] {
       thought.about = about
       if (!thinks) continue
       const hurry = table!.left[sideOf(s)] < LOW_MS
-      thought.timer = window.setTimeout(() => {
+      thought.timer = window.setTimeout(async () => {
         const { fen, pockets } = table!
-        const move = botMove(fen, pockets[sideOf(s)], pockets[sideOf(opponentOf(s))])
+        const best = strong ? await strongMove(fen, pockets, hurry ? 200 : 1000).catch(() => null) : null
+        if (thought.about !== about) return
+        const move = best ?? botMove(fen, pockets[sideOf(s)], pockets[sideOf(opponentOf(s))])
         if (move) room?.send({ t: 'bot', seat: s, fen, move })
-      }, Math.max(0, startsIn()) + (hurry ? 300 + Math.random() * 400 : 1200 + Math.random() * 3000))
+      }, Math.max(0, startsIn()) + (strong ? 0 : hurry ? 300 + Math.random() * 400 : 1200 + Math.random() * 3000))
     }
   }
 
@@ -656,6 +905,7 @@ function bughouse(): HTMLElement[] {
       scrollTo(0, 0)
       closeDialogs()
       if (inGame) match.querySelector('h1')!.focus({ preventScroll: true })
+      else clearResult()
     }
     visitLobby()
     if (inGame) drawGame()
@@ -681,27 +931,38 @@ function bughouse(): HTMLElement[] {
         if (next.refused || !view) drawn = ''
         view = next
         at = performance.now()
+        if (next.said) {
+          said = { text: `“${SAYINGS[next.said.what]}”`, why: next.said.from === next.you ? 'You said' : `${nameOf(next.said.from)} said`, until: Date.now() + 5000 }
+          if (next.said.from !== next.you) cue('message')
+        } else if (!next.game || next.game.over) said.until = 0
         if (seat !== undefined) {
           send({ t: 'sit', seat, name: loadName() })
           if (bots) send({ t: 'bots' })
         }
         seat = undefined
       } else drawn = ''
+      checkPair()
       render()
+      if (next?.voice && pair) void voice.hear(next.voice)
     })
     render()
   }
 
   function leaveRoom() {
+    voice.stop()
+    clearResult()
     if (view?.you != null) room?.send({ t: 'leave' })
     room?.leave()
-    room = view = null
+    room = view = heard = null
     connected = false
+    checkPair()
     history.replaceState(null, '', location.pathname)
     clearMatch()
     render()
   }
 
+  document.addEventListener('pointerdown', allowSound)
+  document.addEventListener('click', allowSound)
   setInterval(() => running() && tick(), 100)
   document.addEventListener('visibilitychange', () => void keepAwake())
   const link = new URLSearchParams(location.search).get('room') ?? (matchMedia('(display-mode: standalone)').matches ? loadMatch() : null)

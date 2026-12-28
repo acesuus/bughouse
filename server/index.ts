@@ -1,7 +1,7 @@
 /** The bughouse server: one small room per match, and a lobby for finding one. Rooms sleep between moves, so they cost next to nothing. */
 import { DurableObject } from 'cloudflare:workers'
 import { accept, read, type Env } from './shared'
-import { boardOf, checkClocks, DEFAULT_RULES, newGame, nextDeadline, play, resign, SEATS, timeLeft, type Game, type Rules, type Seat, type Table, type View } from '../src/rules'
+import { boardOf, checkClocks, DEFAULT_RULES, isStrongBot, newGame, nextDeadline, partnerOf, play, resign, SAYINGS, SEATS, timeLeft, type Game, type Rules, type Saying, type Seat, type Table, type View, type Voice } from '../src/rules'
 
 export { Lobby } from './lobby'
 
@@ -31,6 +31,8 @@ const COUNTDOWN_MS = 5000
 const FORGET_MS = 24 * 60 * 60_000
 /** Four players, their second tabs and some people watching. */
 const MAX_CONNECTIONS = 24
+/** The relay's passwords work for two hours, and are handed out during the first. */
+const RELAY_S = 2 * 60 * 60
 
 export default {
   fetch(request, env) {
@@ -46,6 +48,9 @@ const lobbyOf = (env: Env) => env.LOBBY.get(env.LOBBY.idFromName('lobby'))
 
 export class Room extends DurableObject<Env> {
   private state = empty()
+  /** When each player last said something, so nobody can flood their partner. */
+  private spoke = [0, 0, 0, 0]
+  private relay: { ice: Promise<Voice['ice']>; until: number } | null = null
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -80,6 +85,8 @@ export class Room extends DurableObject<Env> {
     }
     const token = tokenOf(ws)
     if (!token) return ws.close(1008, 'Say hello first')
+    if (message.t === 'say') return this.say(token, message.what)
+    if (message.t === 'voice') return this.voice(token, message)
     if (message.t === 'bot' && !this.moveBot(token, message)) return
     if (message.t !== 'bot' && !this.handle(token, message)) return this.send(ws, true)
     this.start()
@@ -131,7 +138,63 @@ export class Room extends DurableObject<Env> {
     const { seats, game } = this.state
     const bot = SEATS.find((s) => s === seat)
     if (!this.playing() || this.seatOf(token) === null || bot === undefined || !seats[bot]?.bot || game!.tables[boardOf(bot)].fen !== fen) return false
+    // A strong bot only listens to its partner, or a weaker answer from another phone would come first.
+    const partner = seats[partnerOf(bot)]
+    if (isStrongBot(seats, bot) && partner!.token !== token && this.online(partner!.token)) return false
     return play(game!, bot, String(move), Date.now()) || Boolean(game!.over)
+  }
+
+  /** Passes on what a player says, to their partner only. Nothing is kept. */
+  private say(token: string, what: unknown) {
+    const from = this.seatOf(token)
+    if (from === null || !this.playing() || typeof what !== 'string' || !Object.hasOwn(SAYINGS, what) || Date.now() - this.spoke[from]! < 500) return
+    this.spoke[from] = Date.now()
+    const team = [token, this.state.seats[partnerOf(from)]!.token]
+    for (const ws of this.ctx.getWebSockets()) if (team.includes(tokenOf(ws) ?? '')) this.send(ws, false, undefined, { said: { from, what: what as Saying } })
+  }
+
+  /** Voice is for friends who came with a link or an invitation, not for players the lobby put together. */
+  private canVoice() {
+    return !this.state.matched && Boolean(this.env.VOICE_DIRECT || (this.env.TURN_KEY_ID && this.env.TURN_KEY_API_TOKEN))
+  }
+
+  /** Passes on what two partners need to connect their voices. The voices themselves never come here. */
+  private async voice(token: string, { on, offer, answer }: Record<string, unknown>) {
+    const partner = () => {
+      const seat = this.seatOf(token)
+      return seat !== null && this.canVoice() ? this.state.seats[partnerOf(seat)]?.token : undefined
+    }
+    if (!partner()) return
+    const voice: Voice = typeof on === 'boolean' ? { on } : typeof offer === 'string' ? { offer } : typeof answer === 'string' ? { answer } : {}
+    if (voice.on || voice.offer) voice.ice = await this.ice()
+    const to = partner()
+    if (to) for (const ws of this.ctx.getWebSockets()) if (tokenOf(ws) === to) this.send(ws, false, undefined, { voice })
+  }
+
+  /** How two phones reach each other: through Cloudflare's relay. Nothing when that fails. */
+  private ice(): Promise<Voice['ice']> {
+    const { TURN_KEY_ID, TURN_KEY_API_TOKEN } = this.env
+    if (!TURN_KEY_ID) return Promise.resolve([])
+    if (this.relay && Date.now() < this.relay.until) return this.relay.ice
+    const ask = async () => {
+      const response = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${TURN_KEY_ID}/credentials/generate-ice-servers`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${TURN_KEY_API_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ttl: RELAY_S }),
+        signal: AbortSignal.timeout(5000),
+      })
+      if (!response.ok) throw new Error(`The voice relay answered ${response.status}`)
+      const { iceServers } = await response.json<{ iceServers: NonNullable<Voice['ice']> }>()
+      return iceServers
+    }
+    const ice = ask().catch((error) => {
+      console.error(error)
+      // Asked again soon, but not for every message.
+      if (this.relay) this.relay.until = Date.now() + 5000
+      return undefined
+    })
+    this.relay = { ice, until: Date.now() + (RELAY_S * 1000) / 2 }
+    return ice
   }
 
   /** Does what a player asks. False when it isn't allowed. */
@@ -229,7 +292,7 @@ export class Room extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets()) if (ws !== except && tokenOf(ws)) this.send(ws, false, except)
   }
 
-  private send(ws: WebSocket, refused = false, except?: WebSocket) {
+  private send(ws: WebSocket, refused = false, except?: WebSocket, news?: Pick<View, 'said' | 'voice'>) {
     const { seats, game, rules } = this.state
     const now = Date.now()
     const shown = (t: Table) => ({ fen: t.fen, pockets: t.pockets, last: t.last, left: game?.over ? t.left : timeLeft(t, now) })
@@ -244,6 +307,8 @@ export class Room extends DurableObject<Env> {
         over: game.over,
         rules: game.rules,
       },
+      canVoice: this.canVoice(),
+      ...news,
       refused,
     }
     try {

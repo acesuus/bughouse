@@ -55,6 +55,29 @@ async function match() {
   assert.deepEqual(players[3].view.game.tables[1].pockets, ['', 'p'])
   await move(2, 'g1f3')
 
+  // What a player says only reaches their partner, and only known messages do.
+  const heard = players.map(() => [])
+  players.forEach((p, i) => p.ws.addEventListener('message', (e) => e.data !== 'pong' && JSON.parse(e.data).said && heard[i].push(JSON.parse(e.data).said)))
+  players[0].send({ t: 'say', what: 'constructor' })
+  players[0].send({ t: 'say', what: 'n' })
+  players[0].send({ t: 'say', what: 'q' }) // Too soon after the last one
+  await players[3].until((v) => v.said)
+  await new Promise((r) => setTimeout(r, 200))
+  assert.deepEqual(heard, [[{ from: 0, what: 'n' }], [], [], [{ from: 0, what: 'n' }]])
+
+  // What connects two voices only reaches the partner. Other long messages are refused.
+  const voices = players.map(() => [])
+  players.forEach((p, i) => p.ws.addEventListener('message', (e) => e.data !== 'pong' && JSON.parse(e.data).voice && voices[i].push(JSON.parse(e.data).voice)))
+  assert(players[0].view.canVoice, 'Start the server with `npm start`')
+  players[0].send({ t: 'voice', offer: 'x'.repeat(5000), ice: 'mine' })
+  await players[3].until((v) => v.voice)
+  await new Promise((r) => setTimeout(r, 200))
+  assert.deepEqual(voices, [[], [], [], [{ offer: 'x'.repeat(5000), ice: [] }]])
+  const long = await join(code, 'someone-with-long-words')
+  const closed = new Promise((r) => long.ws.addEventListener('close', r))
+  long.send({ t: 'say', what: 'x'.repeat(5000) })
+  await closed
+
   // A phone that loses its connection gets its seat and pocket back.
   players[3].ws.close()
   await players[2].until((v) => !v.seats[3].online)
