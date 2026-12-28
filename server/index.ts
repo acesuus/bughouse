@@ -1,6 +1,6 @@
 /** The bughouse server: one small room per match. Rooms sleep between moves, so they cost next to nothing. */
 import { DurableObject } from 'cloudflare:workers'
-import { checkClocks, newGame, nextDeadline, play, resign, SEATS, timeLeft, type Game, type Seat, type Table, type View } from '../src/rules'
+import { checkClocks, DEFAULT_RULES, newGame, nextDeadline, play, resign, SEATS, timeLeft, type Game, type Rules, type Seat, type Table, type View } from '../src/rules'
 
 interface Env {
   ROOMS: DurableObjectNamespace<Room>
@@ -10,9 +10,13 @@ interface State {
   /** `token` is the player's secret. It is never sent to anyone. */
   seats: ({ token: string; name: string; ready: boolean } | null)[]
   game: Game | null
+  /** For the next game. */
+  rules: Rules
   /** When something last happened here. */
   used: number
 }
+
+const empty = (): State => ({ seats: [null, null, null, null], game: null, rules: { ...DEFAULT_RULES }, used: 0 })
 
 const COUNTDOWN_MS = 5000
 const FORGET_MS = 24 * 60 * 60_000
@@ -29,12 +33,14 @@ export default {
 } satisfies ExportedHandler<Env>
 
 export class Room extends DurableObject<Env> {
-  private state: State = { seats: [null, null, null, null], game: null, used: 0 }
+  private state = empty()
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     void ctx.blockConcurrencyWhile(async () => {
-      this.state = (await ctx.storage.get<State>('state')) ?? this.state
+      // Rooms from before there was a choice have no rules yet.
+      this.state = { ...this.state, ...(await ctx.storage.get<State>('state')) }
+      if (this.state.game) this.state.game.rules ??= { steal: false, dropMate: true }
     })
     // Answered without waking the room.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
@@ -87,7 +93,7 @@ export class Room extends DurableObject<Env> {
         return this.broadcast()
       }
     } else if (now - this.state.used >= FORGET_MS) {
-      this.state = { seats: [null, null, null, null], game: null, used: 0 }
+      this.state = empty()
       await this.ctx.storage.deleteAll()
       return this.broadcast()
     }
@@ -116,6 +122,12 @@ export class Room extends DurableObject<Env> {
       if (message.t === 'resign') resign(game!, seat, Date.now())
       return message.t === 'resign'
     }
+    if (message.t === 'rule') {
+      const { rule, on } = message
+      if ((rule !== 'steal' && rule !== 'dropMate') || typeof on !== 'boolean') return false
+      this.state.rules[rule] = on
+      return true
+    }
     if (message.t === 'sit') {
       const to = SEATS.find((s) => s === message.seat)
       const name = typeof message.name === 'string' ? message.name.trim().slice(0, 20) : ''
@@ -138,7 +150,7 @@ export class Room extends DurableObject<Env> {
   private start(): boolean {
     const { seats } = this.state
     if (this.playing() || !seats.every((s) => s?.ready && this.online(s.token))) return false
-    this.state.game = newGame(Date.now() + COUNTDOWN_MS)
+    this.state.game = newGame(Date.now() + COUNTDOWN_MS, this.state.rules)
     for (const s of seats) s!.ready = false
     return true
   }
@@ -160,16 +172,18 @@ export class Room extends DurableObject<Env> {
   }
 
   private send(ws: WebSocket, refused = false, except?: WebSocket) {
-    const { seats, game } = this.state
+    const { seats, game, rules } = this.state
     const now = Date.now()
     const shown = (t: Table) => ({ fen: t.fen, pockets: t.pockets, last: t.last, left: game?.over ? t.left : timeLeft(t, now) })
     const view: View = {
       seats: seats.map((s) => s && { name: s.name, ready: s.ready, online: this.online(s.token, except) }),
       you: this.seatOf(tokenOf(ws)),
+      rules,
       game: game && {
         tables: [shown(game.tables[0]), shown(game.tables[1])],
         startsIn: Math.max(0, game.tables[0].since - now, game.tables[1].since - now),
         over: game.over,
+        rules: game.rules,
       },
       refused,
     }

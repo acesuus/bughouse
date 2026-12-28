@@ -29,6 +29,8 @@ async function table() {
   const code = newCode()
   const token = (i) => `player-${i}-${code}-secret`
   const players = await Promise.all([0, 1, 2, 3].map((i) => join(code, token(i))))
+  assert.deepEqual((await players[0].until((v) => v.rules)).rules, { steal: false, dropMate: true })
+  players[0].send({ t: 'rule', rule: 'steal', on: true })
   players.forEach((p, i) => p.send({ t: 'sit', seat: i, name: `Player ${i}` }))
   await Promise.all(players.map((p, i) => p.until((v) => v.you === i && v.game)))
   return { code, token, players }
@@ -63,13 +65,25 @@ async function match() {
   players[3] = await join(code, token(3))
   await players[3].until((v) => v.you === 3)
   await move(3, 'P@e4')
+  // Board 1 goes on until White promotes by taking the queen on the other board.
+  for (const [i, text] of [[1, 'c7c6'], [0, 'd5c6'], [1, 'a7a6'], [0, 'c6b7'], [1, 'a6a5']]) await move(i, text)
+  players[0].send({ t: 'move', move: 'b7a8q' })
+  await players[0].until((v) => v.refused)
+  await move(0, 'b7a8q@d1')
+  assert.deepEqual(players[2].view.game.tables[1].pockets, ['p', 'ppr'])
+  assert(players[2].view.game.tables[1].fen.includes('RNB1KB1R'))
   players[1].send({ t: 'resign' })
   await Promise.all(players.map((p) => p.until((v) => v.game.over?.loser === 1 && v.game.over.reason === 'resigned')))
 
   watcher.send({ t: 'sit', seat: 0, name: 'Thief' })
   await watcher.until((v) => v.refused) // The seat is taken
+  watcher.send({ t: 'rule', rule: 'steal', on: false })
+  await Promise.all(players.map((p) => p.until((v) => !v.rules.steal && v.game.rules.steal)))
   players.forEach((p) => p.send({ t: 'ready' }))
   await Promise.all(players.map((p) => p.until((v) => v.game && !v.game.over && v.game.startsIn > 0)))
+  assert.deepEqual(players[0].view.game.rules, { steal: false, dropMate: true })
+  watcher.send({ t: 'rule', rule: 'steal', on: true })
+  await watcher.until((v) => v.refused) // Not during a game
   assert.equal((await (await fetch(`${server.replace('ws', 'http')}/room/bad`)).status), 404)
   watcher.ws.close()
   players.forEach((p) => p.ws.close())

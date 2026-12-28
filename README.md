@@ -37,6 +37,8 @@ npm run deploy
 - A captured piece goes to your partner, who can drop it on an empty square instead of moving. A captured promoted piece goes over as a pawn.
 - Pawns can't be dropped on the first or last rank.
 - It is checkmate only if no dropped piece could block. A player in check may wait for one while their clock runs.
+- A dropped piece can give checkmate.
+- Stealing (built, but off and hidden for now; see `SHOW_RULES` in `src/main.ts`): a pawn that promotes is swapped for a queen, rook, bishop or knight of the partner's opponent, who gets the pawn. The swap may not open a line to a king on that board. If nothing can be taken, the pawn promotes as in chess.
 - The first checkmate, resignation or clock to run out ends both boards. There are no draws.
 - White's clock starts on both boards when the countdown ends. Nothing is added per move.
 

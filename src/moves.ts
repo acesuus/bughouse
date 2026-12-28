@@ -1,5 +1,5 @@
 import type { Dests, Key } from '@lichess-org/chessground/types'
-import { Chess, type Move } from 'chess.js'
+import { Chess, type Color } from 'chess.js'
 import { h, openDialog } from './dom'
 
 export const sideName = (color: 'w' | 'b') => (color === 'w' ? 'white' : 'black')
@@ -23,18 +23,18 @@ export function destsOf(chess: Chess): Dests {
   return dests
 }
 
-/** The move made on the board, after asking what a pawn promotes to. Null when that is cancelled. */
-export async function boardMove(fen: string, from: Key, to: Key): Promise<Move | null> {
+export const promotionChoices = (color: Color) =>
+  (['queen', 'rook', 'bishop', 'knight'] as const).map((role) => {
+    const art = document.createElement('piece')
+    art.className = `${role} ${sideName(color)}`
+    return h('button', { value: role === 'knight' ? 'n' : role[0], class: 'piece-choice' }, h('span', { class: 'cg-wrap', 'aria-hidden': 'true' }, art), `${role[0]!.toUpperCase()}${role.slice(1)}`)
+  })
+
+/** The move made on the board, such as "e2e4", after asking what a pawn promotes to. `steal` asks which piece to take for it instead. Null when that is cancelled. */
+export async function boardMove(fen: string, from: Key, to: Key, steal: (() => Promise<string>) | null): Promise<string | null> {
   const chess = new Chess(fen)
   const options = chess.moves({ verbose: true }).filter((m) => m.from === from && m.to === to)
-  if (options.length < 2) return options[0] ?? null
-  const piece = await openDialog('sheet', 'Promote to', '', [
-    ...(['queen', 'rook', 'bishop', 'knight'] as const).map((role) => {
-      const art = document.createElement('piece')
-      art.className = `${role} ${sideName(chess.turn())}`
-      return h('button', { value: role === 'knight' ? 'n' : role[0], class: 'piece-choice' }, h('span', { class: 'cg-wrap', 'aria-hidden': 'true' }, art), `${role[0]!.toUpperCase()}${role.slice(1)}`)
-    }),
-    h('button', { value: '', class: 'text-button' }, 'Cancel'),
-  ])
-  return options.find((m) => m.promotion === piece) ?? null
+  if (options.length < 2) return options[0]?.lan ?? null
+  const piece = steal ? await steal() : await openDialog('sheet', 'Promote to', '', [...promotionChoices(chess.turn()), h('button', { value: '', class: 'text-button' }, 'Cancel')])
+  return piece ? from + to + piece : null
 }

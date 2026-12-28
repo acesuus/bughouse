@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
-import { afterDrop, checkClocks, isMate, newGame, partnerOf, play, resign, sameTeam, TIME_MS, type Seat } from '../src/rules'
+import { afterDrop, afterSteal, checkClocks, isMate, newGame, partnerOf, play, resign, sameTeam, TIME_MS, type Seat } from '../src/rules'
 
-const started = () => newGame(0)
+const started = () => newGame(0, { steal: true, dropMate: true })
 function moves(game: ReturnType<typeof newGame>, seat: Seat, ...list: string[]) {
   list.forEach((m, i) => expect(play(game, (seat ^ (i % 2)) as Seat, m, 1), m).toBe(true))
 }
@@ -31,7 +31,7 @@ test('a pawn captured in passing goes to the partner', () => {
 })
 
 test('a captured promoted piece is a pawn again, also after it moved', () => {
-  const game = started()
+  const game = newGame(0)
   game.tables[0].fen = '3rk3/P7/8/8/8/8/8/4K3 w - - 0 1'
   moves(game, 0, 'a7a8q', 'e8e7', 'a8b8', 'd8b8')
   expect(game.tables[1].pockets).toEqual(['p', ''])
@@ -73,4 +73,52 @@ test('resigning ends both boards', () => {
   resign(game, 3, 5000)
   expect(game.over).toEqual({ loser: 3, reason: 'resigned' })
   expect(game.tables[1].left).toEqual([TIME_MS - 5000, TIME_MS])
+})
+
+test('promoting takes a piece from the partner’s opponent, who gets the pawn', () => {
+  const game = started()
+  game.tables[0].fen = '3rk3/P7/8/8/8/8/8/4K3 w - - 0 1'
+  const { fen } = game.tables[1]
+  expect(play(game, 0, 'a7a8q', 1)).toBe(false) // Something can be stolen
+  expect(play(game, 0, 'a7a8q@d8', 1)).toBe(false) // The partner's own queen
+  expect(play(game, 0, 'a7a8q@a1', 1)).toBe(false) // A rook by now
+  expect(play(game, 0, 'e1e2@d1', 1)).toBe(false) // Not a promotion
+  expect(game.tables[1].fen).toBe(fen)
+  moves(game, 0, 'a7a8r@a1', 'e8e7', 'a8b8', 'd8b8')
+  // White lost the rook and the right to castle with it. A stolen piece stays what it is when captured.
+  expect(game.tables[1].fen).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/1NBQKBNR w Kkq - 0 1')
+  expect(game.tables[1].pockets).toEqual(['pr', ''])
+})
+
+test('a piece that shields a king can’t be stolen, and then the pawn promotes as usual', () => {
+  const pinned = '4r1k1/8/8/8/8/8/4Q3/4K3 b - - 0 1'
+  expect(afterSteal(pinned, 'w', 'e2')).toBeNull()
+  expect(afterSteal('4k3/8/8/8/8/4N3/4R3/4K3 b - - 0 1', 'w', 'e3')).toBeNull() // Checks the other king
+  expect(afterSteal('4k3/8/8/8/8/8/4R3/4K3 b - - 0 1', 'w', 'e2')).toBe('4k3/8/8/8/8/8/8/4K3 b - - 0 1') // Lifts a check
+  const game = started()
+  game.tables[0].fen = '3rk3/P7/8/8/8/8/8/4K3 w - - 0 1'
+  game.tables[1].fen = pinned
+  moves(game, 0, 'a7a8q')
+  expect(game.tables[0].promoted).toEqual(['a8'])
+})
+
+test('stealing the only defender mates on the other board', () => {
+  const game = started()
+  game.tables[0].fen = '3rk3/P7/8/8/8/8/8/4K3 w - - 0 1'
+  // Only the bishop can take the queen beside the king.
+  game.tables[1].fen = '6k1/8/8/8/8/5B1p/6q1/6K1 w - - 0 1'
+  moves(game, 0, 'a7a8b@f3')
+  expect(game.over).toEqual({ loser: 2, reason: 'checkmate' })
+})
+
+test('without direct mate, a drop can check but not mate', () => {
+  const smothered = '6rk/6pp/8/8/8/8/8/4K3 w - - 0 1'
+  for (const dropMate of [true, false]) {
+    const game = newGame(0, { steal: true, dropMate })
+    game.tables[0].fen = smothered
+    game.tables[0].pockets[0] = 'n'
+    expect(play(game, 0, 'N@f7', 1)).toBe(dropMate)
+    expect(game.over).toEqual(dropMate ? { loser: 1, reason: 'checkmate' } : null)
+  }
+  expect(afterDrop('7k/8/8/8/8/8/8/4K3 w - - 0 1', 'n', 'f7', false)).not.toBeNull()
 })

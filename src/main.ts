@@ -5,15 +5,20 @@ import { Chessground } from '@lichess-org/chessground'
 import type { Api } from '@lichess-org/chessground/api'
 import type { Key, Role } from '@lichess-org/chessground/types'
 import { Chess, type PieceSymbol, type Square } from 'chess.js'
-import { afterDrop, boardOf, colorOf, dropSquares, opponentOf, partnerOf, sameTeam, sideOf, TIME_MS, turnOf, type Seat, type View } from './rules'
+import { afterDrop, boardOf, colorOf, dropSquares, opponentOf, partnerOf, sameTeam, sideOf, stealSquares, TIME_MS, turnOf, type Rules, type Seat, type View } from './rules'
 import { clearMatch, joinRoom, loadMatch, loadName, newCode, saveMatch, saveName } from './room'
-import { confirmDanger, h, toast } from './dom'
+import { confirmDanger, h, openDialog, toast } from './dom'
 import { icon } from './icons'
-import { miniBoard } from './miniboard'
-import { boardMove, destsOf, positionText, sideName } from './moves'
+import { miniBoard, place } from './miniboard'
+import { boardMove, destsOf, positionText, promotionChoices, sideName } from './moves'
 
 const POCKET = [['p', 'pawn'], ['n', 'knight'], ['b', 'bishop'], ['r', 'rook'], ['q', 'queen']] as const
 const LOW_MS = 20_000
+
+/** The choice of rules is hidden for now, so every match has the default ones. */
+const SHOW_RULES: boolean = false
+
+const roleOf = (type: string) => POCKET.find((p) => p[0] === type)![1]
 
 const art = (role: string, seat: Seat) => {
   const piece = document.createElement('piece')
@@ -65,12 +70,22 @@ function bughouse(): HTMLElement[] {
   const start = h('button', { type: 'button', class: 'button', onclick: () => enter(newCode()) }, 'Start a Match')
   const invite = h('button', { type: 'button', class: 'button', onclick: () => void share() }, icon('share'), 'Invite Friends')
   const exit = h('button', { type: 'button', class: 'button plain', onclick: leaveRoom }, 'Leave Match')
-  const table = h('div', {}, h('div', { class: 'field cell' }, h('label', { for: 'player-name' }, 'Name'), input), nameError, teams, invite, exit)
+  const rule = (name: keyof Rules, title: string, text: string) => {
+    const box = h('input', { id: `rule-${name}`, type: 'checkbox', role: 'switch', 'aria-describedby': `about-${name}`, onchange: () => {
+      if (!send({ t: 'rule', rule: name, on: box.checked })) drawLobby()
+    } })
+    return { name, box, row: h('label', { class: 'rule', for: box.id }, h('span', {}, title, h('span', { id: `about-${name}`, class: 'detail' }, text)), box) }
+  }
+  const rules = [
+    rule('steal', 'Stealing', 'Promote a pawn by taking a piece from your partner’s opponent. They get the pawn.'),
+    rule('dropMate', 'Direct mate', 'A dropped piece can give checkmate.'),
+  ]
+  const ruleList = h('section', { class: 'rules' }, h('h2', { class: 'detail' }, 'Rules'), h('div', { class: 'cell' }, ...rules.map((r) => r.row)))
+  const table = h('div', {}, h('div', { class: 'field cell' }, h('label', { for: 'player-name' }, 'Name'), input), nameError, teams, invite, ruleList, exit)
   const intro = h('div', {}, demo(), h('ul', { class: 'features' },
     feature('users', 'Two against two', 'You and your partner each play on your own board.'),
     feature('captures', 'Captures change hands', 'Take a piece and your partner can drop it on their board.'),
     feature('timer', '3 minutes each', 'Your team loses if either of you runs out of time.')))
-  // The GPL requires offering players the source.
   const credit = h('footer', { class: 'detail credit' }, h('p', {}, 'Developer: acesuus'))
   const lobby = h('section', { class: 'lobby' }, h('h1', { class: 'large-title' }, 'Bughouse'), intro, notice, start, table, credit)
 
@@ -89,7 +104,12 @@ function bughouse(): HTMLElement[] {
     table.hidden = !room
     notice.hidden = !room
     notice.textContent = !connected ? 'Connecting…' : view?.you == null ? 'Choose a seat.' : 'The game starts when all four are here.'
+    ruleList.hidden = !view || !SHOW_RULES
     if (!view) return teams.replaceChildren()
+    for (const { name, box } of rules) {
+      box.checked = view.rules[name]
+      box.disabled = !connected
+    }
     const { seats, you } = view
     // Rebuilding takes the focus away from the seat that was just chosen.
     const focused = (document.activeElement as HTMLElement | null)?.dataset.seat
@@ -202,14 +222,20 @@ function bughouse(): HTMLElement[] {
 
   function showHeld() {
     for (const p of pocket) p.button.setAttribute('aria-pressed', String(p.type === held))
-    const squares = held && myTurn() ? dropSquares(mine().fen, held) : []
+    const squares = held && myTurn() ? dropSquares(mine().fen, held, view!.game!.rules.dropMate) : []
     ground?.set({ highlight: { custom: new Map(squares.map((s) => [s as Key, 'move-dest'])) } })
   }
 
+  function canDrop(type: PieceSymbol, square: Square): boolean {
+    if (!myTurn() || !afterDrop(mine().fen, type, square)) return false
+    if (afterDrop(mine().fen, type, square, view!.game!.rules.dropMate)) return true
+    toast('That drop is checkmate, and direct mate is off.')
+    return false
+  }
+
   function drop(type: PieceSymbol, square: Square) {
-    if (!myTurn() || !afterDrop(mine().fen, type, square)) return redraw()
-    const role = POCKET.find((p) => p[0] === type)![1]
-    ground!.newPiece({ role, color: sideName(colorOf(seat())) }, square)
+    if (!canDrop(type, square)) return redraw()
+    ground!.newPiece({ role: roleOf(type), color: sideName(colorOf(seat())) }, square)
     submit(`${type.toUpperCase()}@${square}`)
   }
 
@@ -217,16 +243,48 @@ function bughouse(): HTMLElement[] {
     const type = held
     if (!type) return
     // Once the board is done with this tap.
-    if (myTurn() && afterDrop(mine().fen, type, key as Square)) queueMicrotask(() => drop(type, key as Square))
+    if (canDrop(type, key as Square)) queueMicrotask(() => drop(type, key as Square))
     else hold(null)
   }
 
   async function onBoardMove(from: Key, to: Key) {
-    const { fen } = mine()
-    const move = await boardMove(fen, from, to)
-    if (!view?.game || mine().fen !== fen) return
-    if (move && running()) submit(move.lan)
+    const move = await boardMove(mine().fen, from, to, view!.game!.rules.steal ? steal : null)
+    if (!view?.game) return
+    if (move && myTurn()) submit(move)
     else redraw()
+  }
+
+  /** Keeps the choice of pieces to steal up to date, because the other board plays on meanwhile. */
+  let updateChoice: (() => void) | null = null
+
+  /** Asks which piece of the partner's opponent replaces a pawn. Gives "q@d1", or "q" when nothing can be stolen. */
+  async function steal(): Promise<string> {
+    const choice = h('div', { class: 'choice' })
+    let shown = ''
+    updateChoice = () => {
+      const { game } = view!
+      if (game!.over) return choice.closest('dialog')?.close('')
+      const partner = partnerOf(seat())
+      const rival = opponentOf(partner)
+      const { fen, last } = game!.tables[boardOf(rival)]
+      if (fen === shown) return
+      shown = fen
+      const chess = new Chess(fen)
+      const squares = stealSquares(fen, colorOf(rival))
+      const focused = (document.activeElement as HTMLButtonElement | null)?.value
+      choice.replaceChildren(...(squares.length
+        ? [h('p', {}, `Take a piece from ${nameOf(rival)}, who gets your pawn. Faded pieces can’t be taken.`),
+          h('div', { class: 'steal-board' }, miniBoard(chess, last ?? undefined, colorOf(partner)), ...squares.map((square) => {
+            const { type } = chess.get(square)!
+            return place(h('button', { value: `${type}@${square}`, class: 'takeable', 'aria-label': `Take the ${roleOf(type)} on ${square}` }, art(roleOf(type), rival)), square, colorOf(partner))
+          }))]
+        : [h('p', {}, `${nameOf(rival)} has nothing you can take, so choose any piece.`), ...promotionChoices(colorOf(rival))]))
+      if (focused) choice.querySelector<HTMLElement>(`[value='${focused}']`)?.focus()
+    }
+    updateChoice()
+    const answer = await openDialog('sheet', 'Promote Your Pawn', '', [choice, h('button', { value: '', class: 'text-button' }, 'Cancel')])
+    updateChoice = null
+    return answer
   }
 
   async function giveUp() {
@@ -284,6 +342,7 @@ function bughouse(): HTMLElement[] {
       again.textContent = waiting ? `Waiting, ${ready} of 4 ready` : 'Play Again'
     }
     tick()
+    updateChoice?.()
 
     const key = `${table.fen} ${myTurn()} ${running()}`
     if (key === drawn) return
@@ -313,6 +372,28 @@ function bughouse(): HTMLElement[] {
     else if (!playing) ground.cancelPremove()
   }
 
+  const seen: (string | null)[] = [null, null]
+  let news = { text: '', until: 0 }
+
+  /** Says for a while whose piece was stolen, as it vanishes from a board without a move there. */
+  function theft(): string | undefined {
+    const tables = view!.game!.tables
+    for (const board of [0, 1] as const) {
+      const { fen, last } = tables[board]
+      if (last === seen[board]) continue
+      seen[board] = last
+      if (!last?.includes('@')) continue
+      const piece = roleOf(last[4]!)
+      const thief = (board * 2 + 1 - turnOf(fen)) as Seat
+      const text = view!.you === null ? `A ${piece} was stolen`
+        : thief === seat() ? `You stole a ${piece}`
+        : thief === partnerOf(seat()) ? `Your partner stole a ${piece}`
+        : `${thief === opponentOf(seat()) ? 'Your partner’s' : 'Your'} ${piece} was stolen`
+      news = { text, until: Date.now() + 8000 }
+    }
+    return Date.now() < news.until ? news.text : undefined
+  }
+
   function describe(): [headline: string, reason?: string] {
     const { over } = view!.game!
     if (over) {
@@ -322,8 +403,9 @@ function bughouse(): HTMLElement[] {
       return view!.you === null ? ['Game over', how] : [won ? 'You won' : 'You lost', how]
     }
     if (!connected) return ['Reconnecting…']
-    if (startsIn() > 0) return [`Starts in ${Math.ceil(startsIn() / 1000)}`]
-    return [view!.you === null ? 'Watching' : myTurn() ? 'Your move' : 'Their move']
+    const { steal, dropMate } = view!.game!.rules
+    if (startsIn() > 0) return [`Starts in ${Math.ceil(startsIn() / 1000)}`, SHOW_RULES ? `Stealing ${steal ? 'on' : 'off'}, direct mate ${dropMate ? 'on' : 'off'}` : undefined]
+    return [view!.you === null ? 'Watching' : myTurn() ? 'Your move' : 'Their move', theft()]
   }
 
   let starting = false

@@ -1,6 +1,6 @@
-import type { Seat, View } from './rules'
+import type { Rules, Seat, View } from './rules'
 
-type Message = { t: 'sit'; seat: Seat; name: string } | { t: 'leave' | 'ready' | 'resign' } | { t: 'move'; move: string }
+type Message = { t: 'sit'; seat: Seat; name: string } | { t: 'leave' | 'ready' | 'resign' } | { t: 'move'; move: string } | { t: 'rule'; rule: keyof Rules; on: boolean }
 
 const TOKEN = 'bughouse-token'
 const NAME = 'bughouse-name'
