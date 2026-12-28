@@ -226,7 +226,11 @@ export class Room extends DurableObject<Env> {
       return true
     }
     if (seat === null) return false
-    if (message.t === 'leave') seats[seat] = null
+    if (message.t === 'leave') {
+      seats[seat] = null
+      // Among friends, whoever stands up wants to choose the seats again.
+      if (!this.state.matched) this.state.bots = false
+    }
     else if (message.t === 'ready') seats[seat]!.ready = true
     else if (message.t === 'bots') this.state.bots = true
     else if (message.t === 'seatBot') {

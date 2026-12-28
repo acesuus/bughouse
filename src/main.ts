@@ -96,7 +96,9 @@ function bughouse(): HTMLElement[] {
   const ruleList = h('section', { class: 'rules' }, h('h2', { class: 'detail' }, 'Rules'), h('div', { class: 'cell' }, ...rules.map((r) => r.row)))
   /** Friends can already talk while the seats fill up. */
   const talkFirst = h('button', { type: 'button', class: 'button tonal voice', hidden: true, onclick: () => toggleVoice() })
-  const table = h('div', {}, teams, h('div', { class: 'actions' }, invite, players), talkFirst, ruleList, exit)
+  /** After a game, once the seats are as you want them. */
+  const playOn = h('button', { type: 'button', class: 'button play-on', hidden: true, onclick: () => send({ t: 'ready' }) }, 'Play Again')
+  const table = h('div', {}, teams, playOn, h('div', { class: 'actions' }, invite, players), talkFirst, ruleList, exit)
   const intro = demo()
   const features = h('ul', { class: 'features' },
     feature('users', 'Two against two', 'You and your partner each play on your own board.'),
@@ -260,6 +262,18 @@ function bughouse(): HTMLElement[] {
       ...(name && you ? [h('span', { class: 'rating' }, h('span', { class: 'sr-only' }, 'Rating '), String(you.rating))] : []))
   }
 
+  /** Nobody sits there, or someone who isn't here. */
+  const isMissing = (player: View['seats'][number]) => !player?.online
+
+  function seatNotice(): string {
+    if (!view) return 'Choose a seat.'
+    const { seats, you } = view
+    if (you === null) return seats.every((s) => s && !s.bot && s.online) ? 'Every seat is taken. You can watch the next game.' : 'Choose a seat.'
+    if (seats.some(isMissing)) return 'Invite friends or add bots. The game starts when every seat is taken.'
+    if (!seats[you]!.ready) return 'Change any seat, then tap Play Again.'
+    return `Waiting for ${seats.filter((s) => !s!.ready).map((s) => s!.name).join(' and ')} to tap Play Again.`
+  }
+
   function drawLobby() {
     intro.hidden = features.hidden = guide.hidden = profile.hidden = Boolean(room)
     home.hidden = Boolean(room) || waiting
@@ -273,8 +287,12 @@ function bughouse(): HTMLElement[] {
     }
     table.hidden = !room
     notice.hidden = !room
-    notice.textContent = !connected ? 'Connecting…' : voiceState === 'asked' ? `${partnerName()} wants to talk with you.` : view?.you == null ? 'Choose a seat.' : 'Invite friends or add bots. The game starts when every seat is taken.'
+    notice.textContent = !connected ? 'Connecting…' : voiceState === 'asked' ? `${partnerName()} wants to talk with you.` : seatNotice()
     ruleList.hidden = !view || !SHOW_RULES
+    const again = Boolean(view?.game && view.you !== null && !view.seats[view.you]!.ready)
+    playOn.hidden = !again
+    playOn.disabled = !connected
+    invite.classList.toggle('tonal', again)
     if (!view) return teams.replaceChildren()
     for (const { name, box } of rules) {
       box.checked = view.rules[name]
@@ -296,7 +314,7 @@ function bughouse(): HTMLElement[] {
         h('span', { class: 'detail' }, mine ? 'Stand up'
           : !player ? (seated ? (sameTeam(seat, you) ? 'Your partner' : 'Opponent') : sideOf(seat) ? 'Black' : 'White')
           : player.bot ? (seated ? 'Tap to remove' : 'Tap to replace')
-          : player.online ? 'Ready' : seated ? 'Away, use a bot' : 'Away'))
+          : player.online ? (player.ready ? 'Ready' : 'Not ready yet') : seated ? 'Away, use a bot' : 'Away'))
     }
     // Laid out like the real table: partners sit side by side, each at one end of a board.
     const team = (name: string, a: Seat, b: Seat) => h('section', {}, h('h2', { class: 'detail' }, name), h('div', { class: 'cell pair' }, seatRow(a), seatRow(b)))
@@ -370,26 +388,36 @@ function bughouse(): HTMLElement[] {
   })
   const pocketBar = h('div', { class: 'pocket', role: 'group', 'aria-label': 'Pieces you can drop' }, ...pocket.map((p) => p.button))
   const say = (what: Saying, ...label: (Node | string)[]) =>
-    h('button', { type: 'button', class: 'saying', 'aria-label': SAYINGS[what], onclick: () => {
-      phrases.hidePopover()
-      send({ t: 'say', what })
-    } }, ...label)
+    h('button', { type: 'button', class: 'saying', 'aria-label': SAYINGS[what], onclick: () => send({ t: 'say', what }) }, ...label)
   /** iPhones have it since iOS 17. */
   const canPopOver = 'popover' in HTMLElement.prototype
   const wanted = h('div', { class: 'wanted' })
-  /** Opens above the pocket. A tap anywhere else closes it, and still counts there. */
-  const phrases = h('div', { class: 'phrases', popover: 'auto', role: 'group', 'aria-label': 'Tell your partner' },
+  /** Opens above the pocket. A tap anywhere closes it, and still counts there. */
+  const phrases = h('div', { class: 'phrases', popover: 'auto', role: 'group', 'aria-label': 'Tell your partner', onclick: () => phrases.hidePopover() },
     h('p', { class: 'detail' }, 'Ask your partner for'), wanted,
     h('div', { class: 'words' }, ...(['wait', 'go', 'trade', 'keep'] as const).map((what) => say(what, SAYINGS[what]))))
   const talk = h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Tell your partner', 'aria-haspopup': 'true', onclick: () => {
+    if (chatWasOpen) return
     wanted.replaceChildren(...POCKET.map(([type, role]) => say(type, art(role, seat()))))
     phrases.style.setProperty('--above', `${innerHeight - hand.getBoundingClientRect().top + 6}px`)
     phrases.showPopover()
   } }, icon('chat'))
+  /** A second tap on its button closes it too, instead of opening it again. */
+  let chatWasOpen = false
+  document.addEventListener('pointerdown', (event) => {
+    chatWasOpen = canPopOver && phrases.matches(':popover-open')
+    if (chatWasOpen && !phrases.contains(event.target as Node)) phrases.hidePopover()
+  }, true)
+  // A key press has no pointer before it.
+  document.addEventListener('keydown', () => (chatWasOpen = false), true)
   const resign = h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Resign', onclick: () => void giveUp() }, icon('flag'))
   const again = h('button', { type: 'button', class: 'button', onclick: () => send({ t: 'ready' }) })
   const change = h('button', { type: 'button', class: 'button tonal', onclick: () => {
-    if (!view!.matched) return send({ t: 'leave' })
+    if (view!.you === null) return leaveRoom()
+    if (!view!.matched) {
+      atTable = true
+      return render()
+    }
     leaveRoom()
     void findMatch()
   } })
@@ -575,13 +603,15 @@ function bughouse(): HTMLElement[] {
       if (!n && held === p.type) hold(null)
     }
 
-    after.hidden = !game!.over
-    change.textContent = view!.matched ? 'New Match' : 'Change Seats'
+    // Those who only watch can leave at any time.
+    after.hidden = !game!.over && you !== null
+    again.hidden = you === null
+    change.textContent = you === null ? 'Leave Match' : view!.matched ? 'New Match' : 'Change Seats'
     if (game!.over) {
       const ready = seats.filter((s) => s?.ready).length
       const waiting = Boolean(seats[me]?.ready)
       again.disabled = waiting
-      again.textContent = waiting ? `${ready} of 4 ready` : 'Play Again'
+      again.textContent = !waiting ? 'Play Again' : seats.some(isMissing) ? 'A player left' : `${ready} of 4 ready`
     }
     tick()
     updateChoice?.()
@@ -646,6 +676,8 @@ function bughouse(): HTMLElement[] {
   let ended = false
   let ending = 0
   let calm = () => {}
+  /** Who played the game that ended. Someone may leave, or a bot take a seat, while you look at the result. */
+  let played: { names: string[]; us: number; them: number } | null = null
 
   const SCORE = 'bughouse-score'
   /** Games won by you and by them, while the same four play in this room. Kept through a reload. */
@@ -661,6 +693,7 @@ function bughouse(): HTMLElement[] {
     const now = score()
     now[won ? 'us' : 'them']++
     sessionStorage.setItem(SCORE, JSON.stringify(now))
+    played = { names: SEATS.map(nameOf), us: now.us, them: now.them }
     const { loser } = view!.game!.over!
     const mineColor = sideName(colorOf(seat()))
     // Once the board has drawn the last move.
@@ -682,11 +715,12 @@ function bughouse(): HTMLElement[] {
     ending = 0
     calm()
     ended = false
+    played = null
   }
 
   function drawResult() {
     const { over } = view!.game!
-    if (!over && (ended || ending)) clearResult()
+    if (!over && (ended || ending || played)) clearResult()
     const was = result.hidden
     result.hidden = !ended
     if (!ended) return match.classList.remove('lost')
@@ -698,18 +732,18 @@ function bughouse(): HTMLElement[] {
     if (was) resultKing.replaceChildren(art('king', me))
     resultTitle.textContent = won ? 'You won' : 'You lost'
     resultText.textContent = howEnded()
-    const { us, them } = score()
+    const { names, us, them } = played!
     const { rating, change } = view!.seats[me] ?? {}
     const team = (names: string, wins: number, about?: string) =>
       h('li', {}, h('span', { class: 'opponent' }, names), about && h('span', { class: 'detail' }, about), h('b', {}, String(wins), h('span', { class: 'sr-only' }, ' won')))
-    const mineRow = team(`You and ${partnerName()}`, us, change === undefined ? undefined : `Your rating ${rating} (${change < 0 ? '−' : '+'}${Math.abs(change)})`)
-    const theirRow = team(`${nameOf(opponentOf(me))} and ${nameOf(partnerOf(opponentOf(me)))}`, them)
+    const mineRow = team(`You and ${names[partnerOf(me)]}`, us, change === undefined ? undefined : `Your rating ${rating} (${change < 0 ? '−' : '+'}${Math.abs(change)})`)
+    const theirRow = team(`${names[opponentOf(me)]} and ${names[partnerOf(opponentOf(me))]}`, them)
     resultTeams.replaceChildren(mineRow, theirRow)
   }
 
   function howEnded(): string {
     const { loser, reason } = view!.game!.over!
-    const who = loser === view!.you ? 'You' : nameOf(loser)
+    const who = loser === view!.you ? 'You' : played?.names[loser] ?? nameOf(loser)
     return reason === 'resigned' ? `${who} resigned.` : reason === 'time' ? `${who} ran out of time.` : `${who} ${who === 'You' ? 'were' : 'was'} checkmated.`
   }
 
@@ -896,8 +930,11 @@ function bughouse(): HTMLElement[] {
     else if (!needed) void awake?.release()
   }
 
+  /** Back at the seats after a game, until the next one starts. */
+  let atTable = false
+
   function render() {
-    const inGame = Boolean(view?.game && (!view.game.over || view.you !== null))
+    const inGame = Boolean(view?.game && (!view.game.over || !atTable))
     if (inGame === match.hidden) {
       match.hidden = !inGame
       lobby.hidden = inGame
@@ -929,6 +966,10 @@ function bughouse(): HTMLElement[] {
       if (next) {
         // After a lost connection a move may not have arrived.
         if (next.refused || !view) drawn = ''
+        const me = next.you === null ? null : next.seats[next.you]!
+        // Ready for the next game, but someone has to be found for it first. Or you come back to find it so.
+        const looking = me?.ready && !next.matched && (!view || next.seats.some(isMissing))
+        atTable = Boolean(next.game?.over && (atTable || !me || looking))
         view = next
         at = performance.now()
         if (next.said) {
@@ -954,7 +995,7 @@ function bughouse(): HTMLElement[] {
     if (view?.you != null) room?.send({ t: 'leave' })
     room?.leave()
     room = view = heard = null
-    connected = false
+    connected = atTable = false
     checkPair()
     history.replaceState(null, '', location.pathname)
     clearMatch()

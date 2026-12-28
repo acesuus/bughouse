@@ -106,7 +106,9 @@ export function makeVoice(on: { send(voice: Voice): void; calls(): boolean; chan
     await made.setLocalDescription()
     if (made.iceGatheringState !== 'complete') await new Promise<void>((done) => {
       made.addEventListener('icegatheringstatechange', () => made.iceGatheringState === 'complete' && done())
-      setTimeout(done, 2000)
+      // On a slow connection the first way can take longer. Without any, the partner could never connect.
+      const found = new Promise<void>((yes) => made.addEventListener('icecandidate', (e) => e.candidate?.candidate && yes()))
+      setTimeout(() => found.then(done), 2000)
     })
     if (made !== link) return
     const { type, sdp } = made.localDescription!

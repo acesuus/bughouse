@@ -76,6 +76,7 @@ main > .guide { margin-top: 100dvh; }
 .profile .rating { grid-area: 1 / 3 / span 2; font: 700 1.375rem/1 var(--rounded); font-variant-numeric: tabular-nums; }
 .practice { margin-top: 6px; }
 .voice { margin-top: 8px; }
+.play-on { margin-top: 6px; }
 .home { display: grid; gap: 2px; margin-top: 12px; }
 .search { display: grid; justify-items: center; gap: 4px; margin-top: 12px; padding: 18px 16px 16px; text-align: center; }
 .search h2 { font-size: 1.0625rem; font-weight: 600; }
