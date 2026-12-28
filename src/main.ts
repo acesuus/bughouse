@@ -96,8 +96,9 @@ function bughouse(): HTMLElement[] {
     feature('users', 'Two against two', 'You and your partner each play on your own board.'),
     feature('captures', 'Captures change hands', 'Take a piece and your partner can drop it on their board.'),
     feature('timer', '3 minutes each', 'Your team loses if either of you runs out of time.'))
+  const guide = document.querySelector<HTMLElement>('#guide')!
   const credit = h('footer', { class: 'detail credit' }, h('p', {}, 'Developer: acesuus'))
-  const lobby = h('section', { class: 'lobby' }, h('h1', { class: 'large-title' }, 'Bughouse'), intro, profile, home, search, features, notice, table, credit)
+  const lobby = h('section', { class: 'lobby' }, h('h1', { class: 'large-title' }, 'Bughouse Chess'), intro, profile, home, search, features, guide, notice, table, credit)
 
   async function sit(seat: Seat) {
     const name = await myName()
@@ -248,7 +249,7 @@ function bughouse(): HTMLElement[] {
   }
 
   function drawLobby() {
-    intro.hidden = features.hidden = profile.hidden = Boolean(room)
+    intro.hidden = features.hidden = guide.hidden = profile.hidden = Boolean(room)
     home.hidden = Boolean(room) || waiting
     search.hidden = Boolean(room) || !waiting
     if (!room) drawProfile()
@@ -260,7 +261,7 @@ function bughouse(): HTMLElement[] {
     }
     table.hidden = !room
     notice.hidden = !room
-    notice.textContent = !connected ? 'Connecting…' : view?.you == null ? 'Choose a seat.' : 'The game starts when all four are here.'
+    notice.textContent = !connected ? 'Connecting…' : view?.you == null ? 'Choose a seat.' : 'Invite friends or add bots. The game starts when every seat is taken.'
     ruleList.hidden = !view || !SHOW_RULES
     if (!view) return teams.replaceChildren()
     for (const { name, box } of rules) {
@@ -274,11 +275,16 @@ function bughouse(): HTMLElement[] {
       const player = seats[seat]
       const mine = seat === you
       const free = !player || !player.online || player.bot
+      // Once you sit, the other seats are for bots. To move, you stand up first.
+      const seated = you !== null
       const place = `${sideOf(seat) ? 'Black' : 'White'}, board ${boardOf(seat) + 1}`
-      return h('button', { type: 'button', class: `place${mine ? ' mine' : ''}${player ? '' : ' free'}`, 'data-seat': seat, disabled: !connected || (!free && !mine), onclick: () => (mine ? send({ t: 'leave' }) : void sit(seat)) },
-        h('span', { class: 'face', 'aria-hidden': 'true' }, player ? faceOf(player) : icon('plus')),
-        h('span', { class: 'opponent' }, player ? player.name : 'Sit here', h('span', { class: 'sr-only' }, `, ${place}, `)),
-        h('span', { class: 'detail' }, mine ? 'Stand up' : !player ? (sideOf(seat) ? 'Black' : 'White') : player.bot ? 'Tap to replace' : player.online ? 'Ready' : 'Away'))
+      return h('button', { type: 'button', class: `place${mine ? ' mine' : ''}${player ? '' : ' free'}`, 'data-seat': seat, disabled: !connected || (!free && !mine), onclick: () => (mine ? send({ t: 'leave' }) : seated ? send({ t: 'seatBot', seat, on: !player?.bot }) : void sit(seat)) },
+        h('span', { class: 'face', 'aria-hidden': 'true' }, player ? faceOf(player) : icon(seated ? 'robot' : 'plus')),
+        h('span', { class: 'opponent' }, player ? player.name : seated ? 'Add Bot' : 'Sit here', h('span', { class: 'sr-only' }, `, ${place}, `)),
+        h('span', { class: 'detail' }, mine ? 'Stand up'
+          : !player ? (seated ? (sameTeam(seat, you) ? 'Your partner' : 'Opponent') : sideOf(seat) ? 'Black' : 'White')
+          : player.bot ? (seated ? 'Tap to remove' : 'Tap to replace')
+          : player.online ? 'Ready' : seated ? 'Away, use a bot' : 'Away'))
     }
     // Laid out like the real table: partners sit side by side, each at one end of a board.
     const team = (name: string, a: Seat, b: Seat) => h('section', {}, h('h2', { class: 'detail' }, name), h('div', { class: 'cell pair' }, seatRow(a), seatRow(b)))
@@ -291,9 +297,9 @@ function bughouse(): HTMLElement[] {
     try {
       if (navigator.share) return await navigator.share({ title: 'Bughouse', text: 'Play bughouse with me', url })
       await navigator.clipboard.writeText(url)
-      toast('Link copied. Send it to three friends.')
+      toast('Link copied. Send it to your friends.')
     } catch (error) {
-      if ((error as Error).name !== 'AbortError') prompt('Copy this link and send it to three friends:', url)
+      if ((error as Error).name !== 'AbortError') prompt('Copy this link and send it to your friends:', url)
     }
   }
 

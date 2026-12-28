@@ -26,6 +26,7 @@ interface State {
 const empty = (): State => ({ seats: [null, null, null, null], game: null, rules: { ...DEFAULT_RULES }, matched: false, bots: false, rated: null, counted: false, used: 0 })
 
 const BOTS = ['Rook Bot', 'Knight Bot', 'Bishop Bot', 'Queen Bot']
+const botFor = (seat: Seat) => ({ token: '', name: BOTS[seat]!, ready: true, bot: true })
 const COUNTDOWN_MS = 5000
 const FORGET_MS = 24 * 60 * 60_000
 /** Four players, their second tabs and some people watching. */
@@ -165,7 +166,14 @@ export class Room extends DurableObject<Env> {
     if (message.t === 'leave') seats[seat] = null
     else if (message.t === 'ready') seats[seat]!.ready = true
     else if (message.t === 'bots') this.state.bots = true
-    else return false
+    else if (message.t === 'seatBot') {
+      const to = SEATS.find((s) => s === message.seat)
+      const taken = to !== undefined && seats[to]
+      if (to === undefined || this.state.matched || (taken && !taken.bot && this.online(taken.token))) return false
+      seats[to] = message.on ? botFor(to) : null
+      // Someone wants this seat for a person.
+      if (!message.on) this.state.bots = false
+    } else return false
     return true
   }
 
@@ -173,8 +181,9 @@ export class Room extends DurableObject<Env> {
   private start(): boolean {
     const { seats, bots } = this.state
     if (this.playing()) return false
-    // Not once everyone has stood up, or the bots would play each other.
-    if (bots && seats.some((s) => s && !s.bot)) for (const s of SEATS) seats[s] ??= { token: '', name: BOTS[s]!, ready: true, bot: true }
+    // Not while someone here is still choosing a seat. Nor once everyone has stood up, or the bots would play each other.
+    const choosing = this.ctx.getWebSockets().some((ws) => tokenOf(ws) && this.seatOf(tokenOf(ws)) === null)
+    if (bots && !choosing && seats.some((s) => s && !s.bot)) for (const s of SEATS) seats[s] ??= botFor(s)
     if (!seats.every((s) => s?.ready && (s.bot || this.online(s.token)))) return false
     this.state.game = newGame(Date.now() + COUNTDOWN_MS, this.state.rules)
     this.state.counted = false

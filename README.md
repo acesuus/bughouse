@@ -1,6 +1,6 @@
 # Bughouse
 
-Bughouse chess for phones: two against two on two boards, 3 minutes each. Find a match with whoever is waiting, search for players who are online, send a link to three friends, or practice with bots. It runs in the browser, with no accounts and nothing to install. You can also add it to your home screen, where it opens full screen like an app.
+Bughouse chess for phones: two against two on two boards, 3 minutes each. Find a match with whoever is waiting, search for players who are online, send friends a link and fill the other seats with bots, or practice with bots. It runs in the browser, with no accounts and nothing to install. You can also add it to your home screen, where it opens full screen like an app.
 
 Play at **https://bughouse.playbughouse.workers.dev**
 
@@ -31,6 +31,8 @@ npx wrangler login
 ```bash
 npm run deploy
 ```
+
+If you use another address, change it in `index.html`, `public/robots.txt` and `public/sitemap.xml` too. Search engines and link previews use it.
 
 ## Rules
 

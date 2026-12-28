@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://bughouse.playbughouse.workers.dev/sitemap.xml

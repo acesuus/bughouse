@@ -213,5 +213,48 @@ async function practice() {
   console.log('Practice with bots: OK')
 }
 
+/** Two friends, with bots as a partner or as opponents. */
+async function mixed() {
+  const code = newCode()
+  const [a, b] = await Promise.all([0, 1].map((i) => join(code, `mixed-${i}-${code}-secret`)))
+  const bots = (v) => v.seats.map((s) => Boolean(s?.bot))
+  b.send({ t: 'seatBot', seat: 1, on: true })
+  await b.until((v) => v.refused) // Not before sitting down
+  a.send({ t: 'sit', seat: 0, name: 'A' })
+  a.send({ t: 'seatBot', seat: 3, on: true })
+  await a.until((v) => v.seats[3]?.bot)
+  a.send({ t: 'seatBot', seat: 3, on: false })
+  await a.until((v) => !v.seats[3])
+  b.send({ t: 'sit', seat: 3, name: 'B' })
+  await a.until((v) => v.seats[3]?.name === 'B')
+  a.send({ t: 'seatBot', seat: 3, on: true })
+  await a.until((v) => v.refused) // Not in a person's place
+  a.send({ t: 'seatBot', seat: 1, on: true })
+  await a.until((v) => v.seats[1]?.bot)
+  assert.equal(a.view.game, null)
+  a.send({ t: 'seatBot', seat: 2, on: true })
+  await begun(a)
+  assert.deepEqual(bots(a.view), [false, true, true, false])
+  a.send({ t: 'move', move: 'e2e4' })
+  await b.until((v) => v.game.tables[0].last === 'e2e4')
+  a.send({ t: 'resign' })
+  await a.until((v) => v.game.over)
+  assert(a.view.seats.every((s) => s.change === undefined))
+
+  // In a practice room, a friend who sits down first waits for the one still choosing.
+  a.send({ t: 'bots' })
+  a.send({ t: 'leave' })
+  b.send({ t: 'leave' })
+  await a.until((v) => v.you === null && !v.seats[3])
+  b.send({ t: 'sit', seat: 1, name: 'B' })
+  await a.until((v) => v.seats[1].name === 'B')
+  assert(a.view.game.over && !a.view.seats[0])
+  a.send({ t: 'sit', seat: 2, name: 'A' })
+  await a.until((v) => !v.game.over)
+  assert.deepEqual(bots(a.view), [true, false, false, true])
+  ;[a, b].forEach((p) => p.ws.close())
+  console.log('Friends with bots: OK')
+}
+
 // Not on the real site, where it would take the place of people waiting.
-await Promise.all([match(), practice(), server.includes('localhost') && lobby(), process.argv[2] === 'timeout' && timeout()])
+await Promise.all([match(), practice(), mixed(), server.includes('localhost') && lobby(), process.argv[2] === 'timeout' && timeout()])

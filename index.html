@@ -4,8 +4,35 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Bughouse</title>
-    <meta name="description" content="Bughouse chess on your phone. Two against two, 3 minutes each. Send a link and play." />
+    <title>Bughouse Chess Online: Play Free on Your Phone</title>
+    <meta name="description" content="Play bughouse chess online for free on your phone. Two against two, 3 minutes each. Find a match, invite friends or practice with bots. No sign-up." />
+    <link rel="canonical" href="https://bughouse.playbughouse.workers.dev/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Bughouse" />
+    <meta property="og:title" content="Bughouse Chess Online: Play Free on Your Phone" />
+    <meta property="og:description" content="Play bughouse chess online for free on your phone. Two against two, 3 minutes each. Find a match, invite friends or practice with bots. No sign-up." />
+    <meta property="og:url" content="https://bughouse.playbughouse.workers.dev/" />
+    <meta property="og:image" content="https://bughouse.playbughouse.workers.dev/share.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A bughouse board with a knight just dropped next to the white king" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Bughouse",
+        "alternateName": "Bughouse Chess",
+        "url": "https://bughouse.playbughouse.workers.dev/",
+        "image": "https://bughouse.playbughouse.workers.dev/share.png",
+        "description": "Play bughouse chess online for free on your phone. Two against two, 3 minutes each. Find a match, invite friends or practice with bots. No sign-up.",
+        "applicationCategory": "GameApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires JavaScript",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#000" media="(prefers-color-scheme: dark)" />
@@ -14,8 +41,23 @@
     <link rel="manifest" href="/manifest.webmanifest" />
   </head>
   <body>
-    <main id="app"></main>
-    <noscript>Bughouse needs JavaScript.</noscript>
+    <main id="app">
+      <h1 class="large-title">Bughouse Chess</h1>
+      <noscript>Bughouse needs JavaScript.</noscript>
+      <!-- The app moves this below its own buttons. It is here so search engines can read it. -->
+      <section class="guide" id="guide">
+        <h2>How to play bughouse</h2>
+        <p>Bughouse is chess for four players in two teams, on two boards at once. Partners sit next to each other and play opposite colors. The first board to finish decides the match for both teams.</p>
+        <h3>Passing and dropping pieces</h3>
+        <p>When you take a piece, your partner gets it. Instead of moving, they can drop it on any empty square of their own board. Pawns can’t be dropped on the first or last row. A drop can block a check, give check or even give checkmate.</p>
+        <h3>Promoting pawns</h3>
+        <p>A pawn that reaches the last row becomes a queen, rook, bishop or knight, as in normal chess. If that piece is taken later, it is passed on as a pawn.</p>
+        <h3>Winning</h3>
+        <p>Your team wins when either opponent is checkmated, resigns or runs out of time. Everyone has 3 minutes for the whole game.</p>
+        <h3>Playing on your phone</h3>
+        <p>Bughouse is free and runs in your phone’s browser, with nothing to download and no account. Find a match with other players, invite friends with a link and let bots take the empty seats, or practice against bots. Add it to your home screen to open it like an app.</p>
+      </section>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
