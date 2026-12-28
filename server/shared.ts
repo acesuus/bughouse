@@ -9,7 +9,12 @@ export interface Env {
   TURN_KEY_API_TOKEN?: string
   /** Only for `npm start`: connects voices without the relay, which shows partners each other's address. */
   VOICE_DIRECT?: string
+  /** Secret that opens /stats. Without it there is no such page. */
+  STATS_KEY?: string
 }
+
+/** Phones send a ping every 4 seconds. One that stopped is asleep or gone. */
+export const SILENT_MS = 15_000
 
 /** Opens a connection that lets the object sleep while nobody says anything. */
 export function accept(ctx: DurableObjectState, most: number): Response {

@@ -9,7 +9,7 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "start": "npm run build && wrangler dev --port 8787 --var VOICE_DIRECT:1",
+    "start": "npm run build && wrangler dev --port 8787 --var VOICE_DIRECT:1 --var STATS_KEY:local",
     "dev": "vite",
     "build": "tsc --noEmit && tsc --noEmit -p server && vite build",
     "test": "vitest run",

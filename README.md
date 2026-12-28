@@ -42,6 +42,12 @@ npx wrangler secret put TURN_KEY_ID
 npx wrangler secret put TURN_KEY_API_TOKEN
 ```
 
+A private page at `/stats` shows visitors and games per day. It stays off online until you choose a long password for it with this command. The browser asks for that password, and any user name will do. With `npm start` the password is in `package.json`.
+
+```bash
+npx wrangler secret put STATS_KEY
+```
+
 If you use another address, change it in `index.html`, `public/robots.txt` and `public/sitemap.xml` too. Search engines and link previews use it.
 
 ## Rules
@@ -70,7 +76,7 @@ If you use another address, change it in `index.html`, `public/robots.txt` and `
 
 The phones only show the game. The server checks every move and keeps the clocks. A room is a Cloudflare Durable Object that sleeps between moves. It stores the players' names and the game, and deletes them after a day without use.
 
-A profile is a name and a secret kept in the player's browser, so it stays on that device and is lost when its data is cleared. The server keeps a rating for each secret, without the name. Ratings start at 1500 and change by Elo, up to 32 points a game, using the average of each team. Only games from "Find a Match" count, while the same four play. Games with bots never do. Someone is listed as online after using "Find a Match" or "Find Players", until they close the app or start a game. Names aren't checked or unique.
+A profile is a name and a secret kept in the player's browser, so it stays on that device and is lost when its data is cleared. The server keeps a rating for each secret, without the name, and the last days it visited and played, to count visitors and players who come back. Ratings start at 1500 and change by Elo, up to 32 points a game, using the average of each team. Only games from "Find a Match" count, while the same four play. Games with bots never do. Someone is listed as online after using "Find a Match" or "Find Players", until they close the app or start a game. Names aren't checked or unique.
 
 When someone has waited 20 seconds, bots take the empty seats. Bots think on the phones of the players, so they cost the server nothing: every phone answers for them, and the server plays the first legal answer. A player could answer badly on purpose for an opposing bot, which is why those games aren't rated.
 
@@ -80,7 +86,7 @@ Partners who came with a link or an invitation can talk, once both have tapped t
 
 A bot that partners a player named "ACE" (`STRONG_PARTNER` in `src/rules.ts`) is very strong. It uses Fairy-Stockfish on that player's phone, and the server only listens to that phone for it.
 
-`npm test` checks the rules, the bots and the rating formula. While `npm start` runs, this plays matches with four simulated players and tries the lobby (add `timeout` to also wait three minutes for a clock to run out):
+`npm test` checks the rules, the bots, the rating formula and the daily numbers. While `npm start` runs, this plays matches with four simulated players and tries the lobby (add `timeout` to also wait three minutes for a clock to run out):
 
 ```bash
 node scripts/play-room.mjs

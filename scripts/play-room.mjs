@@ -213,6 +213,30 @@ async function playForBots(player) {
   assert.equal(player.view.game.tables[bot >> 1].last, 'e2e4')
 }
 
+/** The owner's page counts these games. Needs the key that `npm start` uses. */
+async function stats() {
+  const page = (key) => fetch(`${server.replace('ws', 'http')}/stats`, key && { headers: { Authorization: `Basic ${btoa(`owner:${key}`)}` } })
+  assert.equal((await page()).status, 401)
+  assert.equal((await page('wrong')).status, 401)
+  const now = async () => Object.fromEntries([...(await (await page('local')).text()).matchAll(/data-stat="(\w+)">(\d+)/g)].map(([, name, n]) => [name, Number(n)]))
+  const before = await now()
+  const since = async () => Object.fromEntries(Object.entries(await now()).map(([name, n]) => [name, n - before[name]]))
+  const settled = () => new Promise((r) => setTimeout(r, 300))
+  const { players } = await table()
+  await settled()
+  assert.deepEqual(await since(), { visitors: 4, started: 1, finished: 0, together: 1, returned: 0 })
+  await begun(players[0])
+  players[0].send({ t: 'resign' })
+  await players[0].until((v) => v.game.over)
+  players[0].send({ t: 'rule', rule: 'steal', on: false }) // The end is counted once, whatever comes after it
+  players.forEach((p) => p.send({ t: 'ready' }))
+  await players[0].until((v) => !v.game.over)
+  await settled()
+  assert.deepEqual(await since(), { visitors: 4, started: 2, finished: 1, together: 2, returned: 0 })
+  players.forEach((p) => p.ws.close())
+  console.log('Daily numbers: OK')
+}
+
 async function practice() {
   const code = newCode()
   const player = await join(code, `practice-${code}-secret`)
@@ -293,5 +317,7 @@ async function mixed() {
   console.log('Friends with bots: OK')
 }
 
+// Alone, so no other game is counted meanwhile.
+if (server.includes('localhost')) await stats()
 // Not on the real site, where it would take the place of people waiting.
 await Promise.all([match(), practice(), mixed(), server.includes('localhost') && lobby(), process.argv[2] === 'timeout' && timeout()])

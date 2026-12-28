@@ -3,8 +3,8 @@
   "name": "bughouse",
   "main": "server/index.ts",
   "compatibility_date": "2026-12-01",
-  // The page itself. Only /room/ and /lobby reach the server code.
-  "assets": { "directory": "dist", "run_worker_first": ["/room/*", "/lobby"] },
+  // The page itself. Only these paths reach the server code.
+  "assets": { "directory": "dist", "run_worker_first": ["/room/*", "/lobby", "/stats"] },
   "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "LOBBY", "class_name": "Lobby" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Lobby"] }]
 }

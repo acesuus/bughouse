@@ -1,6 +1,7 @@
 /** The bughouse server: one small room per match, and a lobby for finding one. Rooms sleep between moves, so they cost next to nothing. */
 import { DurableObject } from 'cloudflare:workers'
-import { accept, read, type Env } from './shared'
+import { accept, read, SILENT_MS, type Env } from './shared'
+import { statsPage } from './stats'
 import { boardOf, checkClocks, DEFAULT_RULES, isStrongBot, newGame, nextDeadline, partnerOf, play, resign, SAYINGS, SEATS, timeLeft, type Game, type Rules, type Saying, type Seat, type Table, type View, type Voice } from '../src/rules'
 
 export { Lobby } from './lobby'
@@ -19,11 +20,13 @@ interface State {
   rated: string[] | null
   /** The last game is in the ratings. */
   counted: boolean
+  /** The end of the last game is in the daily numbers. */
+  noted: boolean
   /** When something last happened here. */
   used: number
 }
 
-const empty = (): State => ({ seats: [null, null, null, null], game: null, rules: { ...DEFAULT_RULES }, matched: false, bots: false, rated: null, counted: false, used: 0 })
+const empty = (): State => ({ seats: [null, null, null, null], game: null, rules: { ...DEFAULT_RULES }, matched: false, bots: false, rated: null, counted: false, noted: true, used: 0 })
 
 const BOTS = ['Rook Bot', 'Knight Bot', 'Bishop Bot', 'Queen Bot']
 const botFor = (seat: Seat) => ({ token: '', name: BOTS[seat]!, ready: true, bot: true })
@@ -35,8 +38,9 @@ const MAX_CONNECTIONS = 24
 const RELAY_S = 2 * 60 * 60
 
 export default {
-  fetch(request, env) {
+  async fetch(request, env) {
     const { pathname } = new URL(request.url)
+    if (pathname === '/stats' && env.STATS_KEY) return stats(request, env)
     const code = /^\/room\/([a-z0-9]{10})$/.exec(pathname)?.[1]
     if (!code && pathname !== '/lobby') return new Response('Not found', { status: 404 })
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 })
@@ -45,6 +49,31 @@ export default {
 } satisfies ExportedHandler<Env>
 
 const lobbyOf = (env: Env) => env.LOBBY.get(env.LOBBY.idFromName('lobby'))
+
+/** The page is only for whoever knows the key. The browser asks for it, and any user name will do. */
+async function mayRead(request: Request, key: string): Promise<boolean> {
+  const [, given] = /^Basic ([A-Za-z0-9+/=]+)$/.exec(request.headers.get('Authorization') ?? '') ?? []
+  if (!given) return false
+  try {
+    const login = new TextDecoder().decode(Uint8Array.from(atob(given), (c) => c.charCodeAt(0)))
+    const hash = (text: string) => crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+    const [a, b] = await Promise.all([hash(login.slice(login.indexOf(':') + 1)), hash(key)])
+    return crypto.subtle.timingSafeEqual(a, b)
+  } catch {
+    return false
+  }
+}
+
+/** The owner's private page with the daily numbers. */
+async function stats(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url)
+  // The key never travels in the open.
+  if (url.protocol === 'http:' && url.hostname !== 'localhost') return Response.redirect(`https://${url.host}/stats`, 301)
+  if (!(await mayRead(request, env.STATS_KEY!))) return new Response('This page is private.', { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="Bughouse Stats", charset="UTF-8"' } })
+  return new Response(statsPage(await lobbyOf(env).days()), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" },
+  })
+}
 
 export class Room extends DurableObject<Env> {
   private state = empty()
@@ -89,6 +118,7 @@ export class Room extends DurableObject<Env> {
     if (message.t === 'voice') return this.voice(token, message)
     if (message.t === 'bot' && !this.moveBot(token, message)) return
     if (message.t !== 'bot' && !this.handle(token, message)) return this.send(ws, true)
+    this.noteEnd()
     this.start()
     await this.save()
     this.broadcast()
@@ -109,6 +139,7 @@ export class Room extends DurableObject<Env> {
     if (this.playing()) {
       checkClocks(this.state.game!, now)
       if (!this.playing()) {
+        this.noteEnd()
         await this.save()
         this.broadcast()
         return this.count()
@@ -253,12 +284,27 @@ export class Room extends DurableObject<Env> {
     if (bots && !choosing && seats.some((s) => s && !s.bot)) for (const s of SEATS) seats[s] ??= botFor(s)
     if (!seats.every((s) => s?.ready && (s.bot || this.online(s.token)))) return false
     this.state.game = newGame(Date.now() + COUNTDOWN_MS, this.state.rules)
-    this.state.counted = false
+    this.state.counted = this.state.noted = false
+    this.note((lobby) => lobby.started(seats.filter((s) => !s!.bot).map((s) => s!.token)))
     for (const s of seats) {
       s!.ready = Boolean(s!.bot)
       delete s!.change
     }
     return true
+  }
+
+  /** Adds the end of a game to the daily numbers, unless everyone had left and only the clock ended it. */
+  private noteEnd() {
+    const { game, noted } = this.state
+    if (!game?.over || noted) return
+    this.state.noted = true
+    const heard = (ws: WebSocket) => this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0
+    if (game.over.reason !== 'time' || this.ctx.getWebSockets().some((ws) => this.seatOf(tokenOf(ws)) !== null && Date.now() - heard(ws) < SILENT_MS)) this.note((lobby) => lobby.finished())
+  }
+
+  /** A game never waits for the daily numbers, or fails because of them. */
+  private note(tell: (lobby: ReturnType<typeof lobbyOf>) => Promise<void>) {
+    this.ctx.waitUntil(tell(lobbyOf(this.env)).catch((error) => console.error(error)))
   }
 
   /** Puts a finished game in the ratings, when all four are the players the lobby chose. */

@@ -2,7 +2,8 @@
 import { DurableObject } from 'cloudflare:workers'
 import { BOTS_AFTER_MS, LOWEST_RATING, NEW_PROFILE, newCode, ratingChange, STATES, type LobbyNews, type LobbyState, type Profile } from '../src/lobby'
 import { sameTeam, SEATS, type Seat } from '../src/rules'
-import { accept, read, type Env } from './shared'
+import { accept, read, SILENT_MS, type Env } from './shared'
+import { Stats } from './stats'
 
 /** Kept with each connection. `token` is the player's secret, and `id` is what others get. */
 interface Guest {
@@ -19,15 +20,16 @@ interface Guest {
 
 // shortcut: one lobby sends the whole list to everyone in it, split it up when hundreds are online at once.
 const MAX_CONNECTIONS = 1000
-/** Phones send a ping every 4 seconds. One that stopped is asleep or gone. */
-const SILENT_MS = 15_000
 
 const guestOf = (ws: WebSocket) => ws.deserializeAttachment() as Guest | null
 
 export class Lobby extends DurableObject<Env> {
+  private stats: Stats
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS players (token TEXT PRIMARY KEY, rating INTEGER NOT NULL, won INTEGER NOT NULL, lost INTEGER NOT NULL)')
+    this.stats = new Stats(ctx.storage.sql)
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
   }
 
@@ -49,6 +51,12 @@ export class Lobby extends DurableObject<Env> {
     const id = before?.token === token ? before.id : newCode()
     ws.serializeAttachment({ token, id, name, rating: you.rating, state, since: before?.state === 'waiting' ? before.since : now, at: now } satisfies Guest)
     tell(ws, { you })
+    try {
+      this.stats.visit(token)
+    } catch (error) {
+      // Finding a match matters more than counting.
+      console.error(error)
+    }
     if (state === 'away' && (before?.state ?? 'away') === 'away') return
     await this.matchUp()
     this.broadcast()
@@ -82,6 +90,20 @@ export class Lobby extends DurableObject<Env> {
         token, rating, lost(seat) ? 0 : 1, lost(seat) ? 1 : 0)
       return { token, rating, change: rating - ratings[seat]! }
     })
+  }
+
+  /** A game began, with these real players. Called by its room. */
+  async started(tokens: string[]) {
+    this.stats.start(tokens)
+  }
+
+  /** A game was played to its end. Called by its room. */
+  async finished() {
+    this.stats.finish()
+  }
+
+  async days() {
+    return this.stats.days()
   }
 
   private profile(token: string): Profile {
