@@ -1,11 +1,14 @@
 import arrows from '@phosphor-icons/core/assets/bold/arrows-left-right-bold.svg?raw'
 import exportUp from '@phosphor-icons/core/assets/bold/export-bold.svg?raw'
 import flag from '@phosphor-icons/core/assets/fill/flag-fill.svg?raw'
+import search from '@phosphor-icons/core/assets/bold/magnifying-glass-bold.svg?raw'
 import plus from '@phosphor-icons/core/assets/bold/plus-bold.svg?raw'
+import robot from '@phosphor-icons/core/assets/fill/robot-fill.svg?raw'
 import timer from '@phosphor-icons/core/assets/fill/timer-fill.svg?raw'
+import user from '@phosphor-icons/core/assets/fill/user-fill.svg?raw'
 import users from '@phosphor-icons/core/assets/fill/users-fill.svg?raw'
 
-const ICONS = { captures: arrows, share: exportUp, flag, plus, timer, users }
+const ICONS = { captures: arrows, share: exportUp, flag, plus, robot, search, timer, user, users }
 
 export function icon(name: keyof typeof ICONS): SVGElement {
   const template = document.createElement('template')

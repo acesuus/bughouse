@@ -1,23 +1,31 @@
-/** The bughouse server: one small room per match. Rooms sleep between moves, so they cost next to nothing. */
+/** The bughouse server: one small room per match, and a lobby for finding one. Rooms sleep between moves, so they cost next to nothing. */
 import { DurableObject } from 'cloudflare:workers'
-import { checkClocks, DEFAULT_RULES, newGame, nextDeadline, play, resign, SEATS, timeLeft, type Game, type Rules, type Seat, type Table, type View } from '../src/rules'
+import { accept, read, type Env } from './shared'
+import { boardOf, checkClocks, DEFAULT_RULES, newGame, nextDeadline, play, resign, SEATS, timeLeft, type Game, type Rules, type Seat, type Table, type View } from '../src/rules'
 
-interface Env {
-  ROOMS: DurableObjectNamespace<Room>
-}
+export { Lobby } from './lobby'
 
 interface State {
-  /** `token` is the player's secret. It is never sent to anyone. */
-  seats: ({ token: string; name: string; ready: boolean } | null)[]
+  /** `token` is the player's secret. It is never sent to anyone. A bot has none. */
+  seats: ({ token: string; name: string; ready: boolean; bot?: boolean; rating?: number; change?: number } | null)[]
   game: Game | null
   /** For the next game. */
   rules: Rules
+  /** The lobby put this match together. */
+  matched: boolean
+  /** Bots take the empty seats. */
+  bots: boolean
+  /** The four players the lobby put together. Games between these four count for their ratings. */
+  rated: string[] | null
+  /** The last game is in the ratings. */
+  counted: boolean
   /** When something last happened here. */
   used: number
 }
 
-const empty = (): State => ({ seats: [null, null, null, null], game: null, rules: { ...DEFAULT_RULES }, used: 0 })
+const empty = (): State => ({ seats: [null, null, null, null], game: null, rules: { ...DEFAULT_RULES }, matched: false, bots: false, rated: null, counted: false, used: 0 })
 
+const BOTS = ['Rook Bot', 'Knight Bot', 'Bishop Bot', 'Queen Bot']
 const COUNTDOWN_MS = 5000
 const FORGET_MS = 24 * 60 * 60_000
 /** Four players, their second tabs and some people watching. */
@@ -25,12 +33,15 @@ const MAX_CONNECTIONS = 24
 
 export default {
   fetch(request, env) {
-    const code = /^\/room\/([a-z0-9]{10})$/.exec(new URL(request.url).pathname)?.[1]
-    if (!code) return new Response('Not found', { status: 404 })
+    const { pathname } = new URL(request.url)
+    const code = /^\/room\/([a-z0-9]{10})$/.exec(pathname)?.[1]
+    if (!code && pathname !== '/lobby') return new Response('Not found', { status: 404 })
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 })
-    return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(request)
+    return code ? env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(request) : lobbyOf(env).fetch(request)
   },
 } satisfies ExportedHandler<Env>
+
+const lobbyOf = (env: Env) => env.LOBBY.get(env.LOBBY.idFromName('lobby'))
 
 export class Room extends DurableObject<Env> {
   private state = empty()
@@ -47,20 +58,19 @@ export class Room extends DurableObject<Env> {
   }
 
   override async fetch(): Promise<Response> {
-    if (this.ctx.getWebSockets().length >= MAX_CONNECTIONS) return new Response('Room is full', { status: 429 })
-    const { 0: client, 1: server } = new WebSocketPair()
-    this.ctx.acceptWebSocket(server)
-    return new Response(null, { status: 101, webSocket: client })
+    return accept(this.ctx, MAX_CONNECTIONS)
+  }
+
+  /** Keeps the seats for players the lobby put together. Bots get the others, and then the games don't count. */
+  async reserve(players: ({ token: string; name: string; rating: number } | null)[]) {
+    const bots = players.includes(null)
+    this.state = { ...empty(), seats: players.map((p) => p && { ...p, ready: true }), matched: true, bots, rated: bots ? null : players.map((p) => p!.token) }
+    await this.save()
   }
 
   override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
-    if (typeof data !== 'string' || data.length > 200) return ws.close(1008, 'Bad message')
-    let message: Record<string, unknown>
-    try {
-      message = Object(JSON.parse(data))
-    } catch {
-      return ws.close(1008, 'Bad message')
-    }
+    const message = read(ws, data)
+    if (!message) return
     if (message.t === 'hello') {
       if (typeof message.token !== 'string' || message.token.length < 16) return ws.close(1008, 'Bad message')
       ws.serializeAttachment(message.token)
@@ -69,10 +79,12 @@ export class Room extends DurableObject<Env> {
     }
     const token = tokenOf(ws)
     if (!token) return ws.close(1008, 'Say hello first')
-    if (!this.handle(token, message)) return this.send(ws, true)
+    if (message.t === 'bot' && !this.moveBot(token, message)) return
+    if (message.t !== 'bot' && !this.handle(token, message)) return this.send(ws, true)
     this.start()
     await this.save()
     this.broadcast()
+    await this.count()
   }
 
   override async webSocketClose(ws: WebSocket) {
@@ -90,7 +102,8 @@ export class Room extends DurableObject<Env> {
       checkClocks(this.state.game!, now)
       if (!this.playing()) {
         await this.save()
-        return this.broadcast()
+        this.broadcast()
+        return this.count()
       }
     } else if (now - this.state.used >= FORGET_MS) {
       this.state = empty()
@@ -112,6 +125,14 @@ export class Room extends DurableObject<Env> {
     return this.ctx.getWebSockets().some((ws) => ws !== except && ws.readyState === WebSocket.OPEN && tokenOf(ws) === token)
   }
 
+  /** Plays a bot's move. The phones of the players think for the bots, and the first to answer is heard. */
+  private moveBot(token: string, { seat, fen, move }: Record<string, unknown>): boolean {
+    const { seats, game } = this.state
+    const bot = SEATS.find((s) => s === seat)
+    if (!this.playing() || this.seatOf(token) === null || bot === undefined || !seats[bot]?.bot || game!.tables[boardOf(bot)].fen !== fen) return false
+    return play(game!, bot, String(move), Date.now()) || Boolean(game!.over)
+  }
+
   /** Does what a player asks. False when it isn't allowed. */
   private handle(token: string, message: Record<string, unknown>): boolean {
     const { seats, game } = this.state
@@ -124,7 +145,7 @@ export class Room extends DurableObject<Env> {
     }
     if (message.t === 'rule') {
       const { rule, on } = message
-      if ((rule !== 'steal' && rule !== 'dropMate') || typeof on !== 'boolean') return false
+      if (this.state.matched || (rule !== 'steal' && rule !== 'dropMate') || typeof on !== 'boolean') return false
       this.state.rules[rule] = on
       return true
     }
@@ -134,25 +155,53 @@ export class Room extends DurableObject<Env> {
       if (to === undefined || !name) return false
       // Someone who left without giving up the seat doesn't hold up the others.
       const taken = seats[to]
-      if (taken && taken.token !== token && this.online(taken.token)) return false
+      if (taken && !taken.bot && taken.token !== token && this.online(taken.token)) return false
+      const before = seat === null ? null : seats[seat]
       if (seat !== null) seats[seat] = null
-      seats[to] = { token, name, ready: true }
+      seats[to] = { ...before, token, name, ready: true }
       return true
     }
     if (seat === null) return false
     if (message.t === 'leave') seats[seat] = null
     else if (message.t === 'ready') seats[seat]!.ready = true
+    else if (message.t === 'bots') this.state.bots = true
     else return false
     return true
   }
 
   /** Begins a game once all four are here and ready. */
   private start(): boolean {
-    const { seats } = this.state
-    if (this.playing() || !seats.every((s) => s?.ready && this.online(s.token))) return false
+    const { seats, bots } = this.state
+    if (this.playing()) return false
+    // Not once everyone has stood up, or the bots would play each other.
+    if (bots && seats.some((s) => s && !s.bot)) for (const s of SEATS) seats[s] ??= { token: '', name: BOTS[s]!, ready: true, bot: true }
+    if (!seats.every((s) => s?.ready && (s.bot || this.online(s.token)))) return false
     this.state.game = newGame(Date.now() + COUNTDOWN_MS, this.state.rules)
-    for (const s of seats) s!.ready = false
+    this.state.counted = false
+    for (const s of seats) {
+      s!.ready = Boolean(s!.bot)
+      delete s!.change
+    }
     return true
+  }
+
+  /** Puts a finished game in the ratings, when all four are the players the lobby chose. */
+  private async count() {
+    const { seats, game, rated, counted } = this.state
+    if (!game?.over || counted || !rated?.every((token) => seats.some((s) => s?.token === token))) return
+    this.state.counted = true
+    try {
+      for (const { token, rating, change } of await lobbyOf(this.env).record(seats.map((s) => s!.token), game.over.loser)) {
+        const player = seats.find((s) => s?.token === token)
+        if (player) Object.assign(player, { rating, change })
+      }
+    } catch (error) {
+      // Tried again when a player does something here.
+      this.state.counted = false
+      console.error(error)
+    }
+    await this.save()
+    this.broadcast()
   }
 
   private async save() {
@@ -176,9 +225,10 @@ export class Room extends DurableObject<Env> {
     const now = Date.now()
     const shown = (t: Table) => ({ fen: t.fen, pockets: t.pockets, last: t.last, left: game?.over ? t.left : timeLeft(t, now) })
     const view: View = {
-      seats: seats.map((s) => s && { name: s.name, ready: s.ready, online: this.online(s.token, except) }),
+      seats: seats.map((s) => s && { name: s.name, ready: s.ready, online: s.bot || this.online(s.token, except), bot: s.bot, rating: s.rating, change: s.change }),
       you: this.seatOf(tokenOf(ws)),
       rules,
+      matched: this.state.matched,
       game: game && {
         tables: [shown(game.tables[0]), shown(game.tables[1])],
         startsIn: Math.max(0, game.tables[0].since - now, game.tables[1].since - now),

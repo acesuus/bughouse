@@ -5,8 +5,10 @@ import { Chessground } from '@lichess-org/chessground'
 import type { Api } from '@lichess-org/chessground/api'
 import type { Key, Role } from '@lichess-org/chessground/types'
 import { Chess, type PieceSymbol, type Square } from 'chess.js'
-import { afterDrop, boardOf, colorOf, dropSquares, opponentOf, partnerOf, sameTeam, sideOf, stealSquares, TIME_MS, turnOf, type Rules, type Seat, type View } from './rules'
-import { clearMatch, joinRoom, loadMatch, loadName, newCode, saveMatch, saveName } from './room'
+import { afterDrop, boardOf, colorOf, dropSquares, opponentOf, partnerOf, sameTeam, SEATS, sideOf, stealSquares, TIME_MS, turnOf, type Rules, type Seat, type View } from './rules'
+import { botMove } from './bot'
+import { BOTS_AFTER_MS, newCode, type LobbyNews, type LobbyState } from './lobby'
+import { clearMatch, joinLobby, joinRoom, loadMatch, loadName, saveMatch, saveName } from './room'
 import { confirmDanger, h, openDialog, toast } from './dom'
 import { icon } from './icons'
 import { miniBoard, place } from './miniboard'
@@ -36,6 +38,9 @@ const clockText = (ms: number) => {
 /** A player's initial, like a contact without a photo. */
 const initial = (name = '') => ([...name][0] ?? '').toUpperCase()
 
+/** What stands for a player next to their name. */
+const faceOf = (player?: View['seats'][number]) => (player?.bot ? icon('robot') : initial(player?.name))
+
 /** Bughouse in one move: a knight captured on the left board mates on the right one. */
 function demo(): HTMLElement {
   const capture = miniBoard(new Chess('rnbqkb1r/pppp1ppp/4pB2/8/3P4/8/PPP1PPPP/RN1QKBNR b KQkq - 0 3'), 'g5f6', 'w')
@@ -59,16 +64,20 @@ function bughouse(): HTMLElement[] {
   // ---------- Before a game ----------
 
   const notice = h('p', { class: 'lead', role: 'status' })
-  const input = h('input', { id: 'player-name', type: 'text', maxlength: 20, value: loadName(), autocomplete: 'nickname', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done', 'aria-describedby': 'player-error' })
-  const nameError = h('p', { id: 'player-error', class: 'field-error', role: 'alert' })
-  input.addEventListener('input', () => setNameError(''))
-  function setNameError(text: string) {
-    nameError.textContent = text
-    input.setAttribute('aria-invalid', String(Boolean(text)))
-  }
   const teams = h('div', { class: 'teams' })
-  const start = h('button', { type: 'button', class: 'button', onclick: () => enter(newCode()) }, 'Start a Match')
-  const invite = h('button', { type: 'button', class: 'button', onclick: () => void share() }, icon('share'), 'Invite Friends')
+  const profile = h('button', { type: 'button', class: 'profile cell', onclick: () => void editProfile() })
+  const home = h('div', { class: 'home' },
+    h('button', { type: 'button', class: 'button', onclick: () => void findMatch() }, 'Find a Match'),
+    h('div', { class: 'actions' },
+      h('button', { type: 'button', class: 'button tonal', onclick: () => void findPlayers() }, icon('search'), 'Find Players'),
+      h('button', { type: 'button', class: 'button tonal', onclick: () => enter(newCode()) }, icon('share'), 'Invite Friends')),
+    h('button', { type: 'button', class: 'button tonal practice', onclick: () => void practice() }, icon('robot'), 'Practice with Bots'))
+  const found = h('div', { class: 'found', 'aria-hidden': 'true' }, ...[0, 1, 2, 3].map(() => h('span', { class: 'face' }, icon('user'))))
+  const line = h('p', { class: 'detail', role: 'status' })
+  const search = h('div', { class: 'search cell' }, found, h('h2', {}, 'Finding a Match'), line,
+    h('button', { type: 'button', class: 'button tonal', onclick: () => { waiting = false; render() } }, 'Cancel'))
+  const invite = h('button', { type: 'button', class: 'button', onclick: () => void share() }, icon('share'), 'Send Link')
+  const players = h('button', { type: 'button', class: 'button tonal', onclick: () => void findPlayers() }, icon('search'), 'Find Players')
   const exit = h('button', { type: 'button', class: 'button plain', onclick: leaveRoom }, 'Leave Match')
   const rule = (name: keyof Rules, title: string, text: string) => {
     const box = h('input', { id: `rule-${name}`, type: 'checkbox', role: 'switch', 'aria-describedby': `about-${name}`, onchange: () => {
@@ -81,26 +90,174 @@ function bughouse(): HTMLElement[] {
     rule('dropMate', 'Direct mate', 'A dropped piece can give checkmate.'),
   ]
   const ruleList = h('section', { class: 'rules' }, h('h2', { class: 'detail' }, 'Rules'), h('div', { class: 'cell' }, ...rules.map((r) => r.row)))
-  const table = h('div', {}, h('div', { class: 'field cell' }, h('label', { for: 'player-name' }, 'Name'), input), nameError, teams, invite, ruleList, exit)
-  const intro = h('div', {}, demo(), h('ul', { class: 'features' },
+  const table = h('div', {}, teams, h('div', { class: 'actions' }, invite, players), ruleList, exit)
+  const intro = demo()
+  const features = h('ul', { class: 'features' },
     feature('users', 'Two against two', 'You and your partner each play on your own board.'),
     feature('captures', 'Captures change hands', 'Take a piece and your partner can drop it on their board.'),
-    feature('timer', '3 minutes each', 'Your team loses if either of you runs out of time.')))
+    feature('timer', '3 minutes each', 'Your team loses if either of you runs out of time.'))
   const credit = h('footer', { class: 'detail credit' }, h('p', {}, 'Developer: acesuus'))
-  const lobby = h('section', { class: 'lobby' }, h('h1', { class: 'large-title' }, 'Bughouse'), intro, notice, start, table, credit)
+  const lobby = h('section', { class: 'lobby' }, h('h1', { class: 'large-title' }, 'Bughouse'), intro, profile, home, search, features, notice, table, credit)
 
-  function sit(seat: Seat) {
+  async function sit(seat: Seat) {
+    const name = await myName()
+    if (name && room) send({ t: 'sit', seat, name })
+  }
+
+  // ---------- Your profile, and finding players ----------
+
+  let lobbyRoom: ReturnType<typeof joinLobby> | null = null
+  let news: LobbyNews = {}
+  /** Others can see you once you look for them. */
+  let listed = false
+  let waiting = false
+  /** What the lobby was last told, to tell it only what changed. */
+  let told = ''
+  const about = () => {
+    const state: LobbyState = !listed ? 'away' : room ? 'busy' : waiting ? 'waiting' : 'online'
+    return { name: loadName(), state }
+  }
+
+  const myName = async () => loadName() || editProfile()
+
+  /** Asks for a name. Gives an empty one when that is cancelled. */
+  async function editProfile(): Promise<string> {
+    const input = h('input', { id: 'player-name', type: 'text', required: true, pattern: '.*\\S.*', title: 'Enter a name', maxlength: 20, value: loadName(), autocomplete: 'nickname', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done' })
+    const answer = await openDialog('sheet', 'Your Profile', 'Other players see your name and rating.', [
+      h('div', { class: 'field cell' }, h('label', { for: 'player-name' }, 'Name'), input),
+      h('button', { value: 'save', class: 'button' }, 'Save'),
+      h('button', { value: '', class: 'button plain', formnovalidate: true }, 'Cancel'),
+    ])
+    if (!answer) return ''
     const name = input.value.trim()
-    if (!name) {
-      setNameError('Enter your name first.')
-      return input.focus()
-    }
     saveName(name)
-    send({ t: 'sit', seat, name })
+    render()
+    return name
+  }
+
+  async function findMatch() {
+    if (!(await myName()) || room) return
+    listed = waiting = true
+    render()
+  }
+
+  async function practice() {
+    if (await myName() && !room) enter(newCode(), Math.floor(Math.random() * 4) as Seat, true)
+  }
+
+  const invited = new Set<string>()
+  let updatePlayers: (() => void) | null = null
+
+  async function findPlayers() {
+    if (!(await myName())) return
+    listed = true
+    const input = h('input', { id: 'player-search', type: 'search', maxlength: 20, autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search' })
+    const list = h('ul', { class: 'players' })
+    const empty = h('p', { class: 'detail', role: 'status' })
+    input.addEventListener('input', () => updatePlayers?.())
+    // Enter would press the first button. This only puts the keyboard away.
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return
+      event.preventDefault()
+      input.blur()
+    })
+    updatePlayers = () => {
+      const text = input.value.trim()
+      const all = news.players
+      const shown = (all ?? []).filter((p) => p.name.toLowerCase().includes(text.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name))
+      const focused = (document.activeElement as HTMLElement | null)?.dataset.player
+      list.replaceChildren(...shown.map((p) => h('li', {},
+        h('span', { class: 'face', 'aria-hidden': 'true' }, initial(p.name)),
+        h('span', { class: 'opponent' }, p.name),
+        h('span', { class: 'detail' }, `Rating ${p.rating}${p.waiting ? ', finding a match' : ''}`),
+        h('button', { type: 'button', class: 'pill', 'data-player': p.id, 'aria-label': `Invite ${p.name}`, disabled: invited.has(p.id), onclick: () => ask(p.id) }, invited.has(p.id) ? 'Invited' : 'Invite'))))
+      if (focused) list.querySelector<HTMLElement>(`[data-player='${focused}']`)?.focus()
+      empty.textContent = !all ? 'Connecting…' : shown.length ? '' : text ? `Nobody called “${text}” is online.` : 'Nobody else is looking for players right now. Send friends a link instead.'
+    }
+    render()
+    updatePlayers()
+    await openDialog('sheet', 'Players Online', '', [
+      h('p', { class: 'detail', tabindex: '-1', autofocus: true }, 'Others here can see you and invite you too.'),
+      h('div', { class: 'field cell' }, h('label', { for: 'player-search' }, 'Search'), input),
+      h('div', { class: 'results' }, list, empty),
+      h('button', { value: '', class: 'button tonal' }, 'Done'),
+    ])
+    updatePlayers = null
+  }
+
+  /** Invites a player to your match, starting one if needed. */
+  function ask(id: string) {
+    if (!room) enter(newCode(), 0)
+    if (lobbyRoom?.send({ t: 'invite', to: id, room: code })) invited.add(id)
+    updatePlayers?.()
+  }
+
+  const closeDialogs = () => document.querySelectorAll('dialog').forEach((dialog) => dialog.close(''))
+
+  /** Players whose invitation was turned down can't keep asking. */
+  const refused = new Set<string>()
+  let asking = false
+  async function onInvite({ id, name, room: to }: NonNullable<LobbyNews['invite']>) {
+    if (asking || room || refused.has(id)) return
+    closeDialogs()
+    asking = true
+    const answer = await openDialog('alert', `${name} Invited You`, 'Join this bughouse match?', [
+      h('button', { value: '', class: 'text-button' }, 'Not Now'),
+      h('button', { value: 'yes', class: 'text-button' }, 'Join'),
+    ])
+    asking = false
+    if (room) return
+    if (answer) enter(to)
+    else refused.add(id)
+  }
+
+  function onNews(next: LobbyNews | null) {
+    news = next ? { ...news, ...next } : { you: news.you }
+    // Also just after pressing Cancel, because the other three are already in the room.
+    if (next?.match && !room) {
+      closeDialogs()
+      return enter(next.match)
+    }
+    if (next?.invite) void onInvite(next.invite)
+    updatePlayers?.()
+    if (!lobby.hidden) drawLobby()
+  }
+
+  /** Stays in the lobby except during a game. */
+  function visitLobby() {
+    if (!match.hidden) {
+      lobbyRoom?.leave()
+      lobbyRoom = null
+      return
+    }
+    const now = JSON.stringify(about())
+    if (!lobbyRoom) lobbyRoom = joinLobby(about, onNews)
+    else if (now !== told) lobbyRoom.update()
+    told = now
+  }
+
+  function drawProfile() {
+    const name = loadName()
+    const { you } = news
+    const played = you && you.won + you.lost
+    profile.replaceChildren(
+      h('span', { class: 'face', 'aria-hidden': 'true' }, name ? initial(name) : icon('user')),
+      h('span', { class: 'opponent' }, name || 'Set Up Your Profile'),
+      h('span', { class: 'detail' }, !name ? 'Choose the name others see' : played ? `${you.won} won, ${you.lost} lost` : 'No rated games yet'),
+      ...(name && you ? [h('span', { class: 'rating' }, h('span', { class: 'sr-only' }, 'Rating '), String(you.rating))] : []))
   }
 
   function drawLobby() {
-    start.hidden = intro.hidden = Boolean(room)
+    intro.hidden = features.hidden = profile.hidden = Boolean(room)
+    home.hidden = Boolean(room) || waiting
+    search.hidden = Boolean(room) || !waiting
+    if (!room) drawProfile()
+    if (waiting) {
+      const here = Math.min(4, news.waiting ?? 0)
+      ;[...found.children].forEach((face, i) => face.classList.toggle('here', i < here))
+      const text = here ? `${here} of 4 players here. Bots take the empty seats after ${BOTS_AFTER_MS / 1000} seconds.` : 'Connecting…'
+      if (line.textContent !== text) line.textContent = text
+    }
     table.hidden = !room
     notice.hidden = !room
     notice.textContent = !connected ? 'Connecting…' : view?.you == null ? 'Choose a seat.' : 'The game starts when all four are here.'
@@ -116,12 +273,12 @@ function bughouse(): HTMLElement[] {
     const seatRow = (seat: Seat) => {
       const player = seats[seat]
       const mine = seat === you
-      const free = !player || !player.online
+      const free = !player || !player.online || player.bot
       const place = `${sideOf(seat) ? 'Black' : 'White'}, board ${boardOf(seat) + 1}`
-      return h('button', { type: 'button', class: `place${mine ? ' mine' : ''}${player ? '' : ' free'}`, 'data-seat': seat, disabled: !connected || (!free && !mine), onclick: () => (mine ? send({ t: 'leave' }) : sit(seat)) },
-        h('span', { class: 'face', 'aria-hidden': 'true' }, player ? initial(player.name) : icon('plus')),
+      return h('button', { type: 'button', class: `place${mine ? ' mine' : ''}${player ? '' : ' free'}`, 'data-seat': seat, disabled: !connected || (!free && !mine), onclick: () => (mine ? send({ t: 'leave' }) : void sit(seat)) },
+        h('span', { class: 'face', 'aria-hidden': 'true' }, player ? faceOf(player) : icon('plus')),
         h('span', { class: 'opponent' }, player ? player.name : 'Sit here', h('span', { class: 'sr-only' }, `, ${place}, `)),
-        h('span', { class: 'detail' }, mine ? 'Stand up' : !player ? (sideOf(seat) ? 'Black' : 'White') : player.online ? 'Ready' : 'Away'))
+        h('span', { class: 'detail' }, mine ? 'Stand up' : !player ? (sideOf(seat) ? 'Black' : 'White') : player.bot ? 'Tap to replace' : player.online ? 'Ready' : 'Away'))
     }
     // Laid out like the real table: partners sit side by side, each at one end of a board.
     const team = (name: string, a: Seat, b: Seat) => h('section', {}, h('h2', { class: 'detail' }, name), h('div', { class: 'cell pair' }, seatRow(a), seatRow(b)))
@@ -183,7 +340,12 @@ function bughouse(): HTMLElement[] {
   const pocketBar = h('div', { class: 'pocket', role: 'group', 'aria-label': 'Pieces you can drop' }, ...pocket.map((p) => p.button))
   const resign = h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Resign', onclick: () => void giveUp() }, icon('flag'))
   const again = h('button', { type: 'button', class: 'button', onclick: () => send({ t: 'ready' }) })
-  const after = h('div', { class: 'actions' }, again, h('button', { type: 'button', class: 'button tonal', onclick: () => send({ t: 'leave' }) }, 'Change Seats'))
+  const change = h('button', { type: 'button', class: 'button tonal', onclick: () => {
+    if (!view!.matched) return send({ t: 'leave' })
+    leaveRoom()
+    void findMatch()
+  } })
+  const after = h('div', { class: 'actions' }, again, change)
   const match = h('div', { class: 'match', hidden: true },
     h('h1', { class: 'sr-only', tabindex: '-1' }, 'Bughouse game'),
     h('div', { class: 'partner cell', role: 'group', 'aria-label': 'The other board' }, partnerBoard, h('div', { class: 'beside' }, strips.rival.root, status, strips.partner.root)),
@@ -303,9 +465,9 @@ function bughouse(): HTMLElement[] {
 
     const fill = (s: ReturnType<typeof strip>, who: Seat) => {
       const player = seats[who]
-      s.name.replaceChildren(nameOf(who), ...(player && !player.online ? [h('span', { class: 'detail' }, ' (offline)')] : []))
+      s.name.replaceChildren(nameOf(who), ...(player?.rating ? [h('span', { class: 'detail' }, ` ${player.rating}`)] : []), ...(player && !player.online ? [h('span', { class: 'detail' }, ' (offline)')] : []))
       s.root.classList.toggle('ours', sameTeam(who, me))
-      if (s.face) s.face.textContent = initial(player?.name)
+      s.face && s.face.replaceChildren(faceOf(player))
       const pieces = game!.tables[boardOf(who)].pockets[sideOf(who)]
       s.pocket.replaceChildren(...(who === you ? [] : POCKET.flatMap(([type, role]) => {
         const n = pieces.split(type).length - 1
@@ -335,6 +497,7 @@ function bughouse(): HTMLElement[] {
     }
 
     after.hidden = !game!.over
+    change.textContent = view!.matched ? 'New Match' : 'Change Seats'
     if (game!.over) {
       const ready = seats.filter((s) => s?.ready).length
       const waiting = Boolean(seats[me]?.ready)
@@ -373,7 +536,7 @@ function bughouse(): HTMLElement[] {
   }
 
   const seen: (string | null)[] = [null, null]
-  let news = { text: '', until: 0 }
+  let stolen = { text: '', until: 0 }
 
   /** Says for a while whose piece was stolen, as it vanishes from a board without a move there. */
   function theft(): string | undefined {
@@ -389,9 +552,9 @@ function bughouse(): HTMLElement[] {
         : thief === seat() ? `You stole a ${piece}`
         : thief === partnerOf(seat()) ? `Your partner stole a ${piece}`
         : `${thief === opponentOf(seat()) ? 'Your partner’s' : 'Your'} ${piece} was stolen`
-      news = { text, until: Date.now() + 8000 }
+      stolen = { text, until: Date.now() + 8000 }
     }
-    return Date.now() < news.until ? news.text : undefined
+    return Date.now() < stolen.until ? stolen.text : undefined
   }
 
   function describe(): [headline: string, reason?: string] {
@@ -400,7 +563,9 @@ function bughouse(): HTMLElement[] {
       const won = !sameTeam(over.loser, seat())
       const who = over.loser === view!.you ? 'You' : nameOf(over.loser)
       const how = over.reason === 'resigned' ? `${who} resigned.` : over.reason === 'time' ? `${who} ran out of time.` : `${who} ${who === 'You' ? 'were' : 'was'} checkmated.`
-      return view!.you === null ? ['Game over', how] : [won ? 'You won' : 'You lost', how]
+      if (view!.you === null) return ['Game over', how]
+      const { rating, change } = view!.seats[seat()] ?? {}
+      return [won ? 'You won' : 'You lost', change === undefined ? how : `${how} Your rating is ${rating} (${change < 0 ? '−' : '+'}${Math.abs(change)}).`]
     }
     if (!connected) return ['Reconnecting…']
     const { steal, dropMate } = view!.game!.rules
@@ -441,12 +606,37 @@ function bughouse(): HTMLElement[] {
     status.classList.toggle('over', Boolean(game.over))
   }
 
+  // ---------- Bots ----------
+
+  /** The position each bot is thinking about on this phone. */
+  const thoughts = SEATS.map(() => ({ about: '', timer: 0 }))
+
+  /** Every player's phone thinks for the bots, so they go on when someone leaves. The server takes the first answer. */
+  function runBots() {
+    for (const s of SEATS) {
+      const table = view?.game?.tables[boardOf(s)]
+      const thinks = running() && view!.you !== null && view!.seats[s]?.bot && turnOf(table!.fen) === sideOf(s)
+      const about = thinks ? `${table!.fen} ${table!.pockets[sideOf(s)]}` : ''
+      const thought = thoughts[s]!
+      if (about === thought.about) continue
+      clearTimeout(thought.timer)
+      thought.about = about
+      if (!thinks) continue
+      const hurry = table!.left[sideOf(s)] < LOW_MS
+      thought.timer = window.setTimeout(() => {
+        const { fen, pockets } = table!
+        const move = botMove(fen, pockets[sideOf(s)], pockets[sideOf(opponentOf(s))])
+        if (move) room?.send({ t: 'bot', seat: s, fen, move })
+      }, Math.max(0, startsIn()) + (hurry ? 300 + Math.random() * 400 : 1200 + Math.random() * 3000))
+    }
+  }
+
   // ---------- Both ----------
 
   let awake: WakeLockSentinel | null = null
   /** A phone would go dark while its player waits for a move. */
   async function keepAwake() {
-    const needed = running() && !document.hidden
+    const needed = (running() || waiting) && !document.hidden
     if (needed && (!awake || awake.released)) awake = await navigator.wakeLock?.request('screen').catch(() => null) ?? null
     else if (!needed) void awake?.release()
   }
@@ -458,14 +648,24 @@ function bughouse(): HTMLElement[] {
       lobby.hidden = inGame
       drawn = ''
       scrollTo(0, 0)
+      closeDialogs()
       if (inGame) match.querySelector('h1')!.focus({ preventScroll: true })
     }
+    visitLobby()
     if (inGame) drawGame()
     else drawLobby()
+    runBots()
     void keepAwake()
   }
 
-  function enter(code: string) {
+  /** Your room. */
+  let code = ''
+
+  /** Joins a room, and takes a seat there with bots in the others if wanted. */
+  function enter(to: string, seat?: Seat, bots = false) {
+    code = to
+    waiting = false
+    invited.clear()
     history.replaceState(null, '', `?room=${code}`)
     saveMatch(code)
     room = joinRoom(code, (next) => {
@@ -475,6 +675,11 @@ function bughouse(): HTMLElement[] {
         if (next.refused || !view) drawn = ''
         view = next
         at = performance.now()
+        if (seat !== undefined) {
+          send({ t: 'sit', seat, name: loadName() })
+          if (bots) send({ t: 'bots' })
+        }
+        seat = undefined
       } else drawn = ''
       render()
     })
@@ -493,8 +698,8 @@ function bughouse(): HTMLElement[] {
 
   setInterval(() => running() && tick(), 100)
   document.addEventListener('visibilitychange', () => void keepAwake())
-  const code = new URLSearchParams(location.search).get('room') ?? (matchMedia('(display-mode: standalone)').matches ? loadMatch() : null)
-  if (code && /^[a-z0-9]{10}$/.test(code)) enter(code)
+  const link = new URLSearchParams(location.search).get('room') ?? (matchMedia('(display-mode: standalone)').matches ? loadMatch() : null)
+  if (link && /^[a-z0-9]{10}$/.test(link)) enter(link)
   else render()
   return [lobby, match]
 }

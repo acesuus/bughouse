@@ -74,6 +74,7 @@ async function match() {
   assert(players[2].view.game.tables[1].fen.includes('RNB1KB1R'))
   players[1].send({ t: 'resign' })
   await Promise.all(players.map((p) => p.until((v) => v.game.over?.loser === 1 && v.game.over.reason === 'resigned')))
+  assert(!players[0].view.matched && players[0].view.seats.every((s) => s.change === undefined))
 
   watcher.send({ t: 'sit', seat: 0, name: 'Thief' })
   await watcher.until((v) => v.refused) // The seat is taken
@@ -101,4 +102,116 @@ async function timeout() {
   console.log('Time running out: OK')
 }
 
-await Promise.all([match(), process.argv[2] === 'timeout' && timeout()])
+async function lobby() {
+  const about = newCode()
+  const visit = async (i, state) => {
+    const ws = new WebSocket(`${server}/lobby`)
+    const visitor = { ws, news: {}, tell: (state) => ws.send(JSON.stringify({ t: 'hello', token: `lobby-${i}-${about}-secret`, name: `Visitor ${i}`, state })) }
+    ws.addEventListener('message', (e) => {
+      if (e.data === 'pong') return
+      assert(!e.data.includes('secret'), 'Secrets stay on the server')
+      Object.assign(visitor.news, JSON.parse(e.data))
+    })
+    visitor.until = async (test, ms = 8000) => {
+      for (let n = 0; n < ms / 50; n++) {
+        if (test(visitor.news)) return visitor.news
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      throw new Error(`Timed out: ${test}\n${JSON.stringify(visitor.news)}`)
+    }
+    await new Promise((ok, fail) => (ws.addEventListener('open', ok), ws.addEventListener('error', fail)))
+    visitor.tell(state)
+    // Like a phone. Someone silent isn't given a match.
+    const beat = setInterval(() => ws.send('ping'), 4000)
+    ws.addEventListener('close', () => clearInterval(beat))
+    return visitor
+  }
+  const quiet = await visit(9, 'away')
+  assert.deepEqual((await quiet.until((n) => n.you)).you, { rating: 1500, won: 0, lost: 0 })
+  const visitors = await Promise.all([0, 1, 2, 3].map((i) => visit(i, 'online')))
+  const named = (n, i) => n.players?.find((p) => p.name === `Visitor ${i}`)
+  await Promise.all(visitors.map((v, i) => v.until((n) => named(n, (i + 1) % 4) && !named(n, i) && !named(n, 9))))
+  assert.equal(quiet.news.players, undefined)
+
+  const room = newCode()
+  visitors[0].ws.send(JSON.stringify({ t: 'invite', to: named(visitors[0].news, 1).id, room }))
+  assert.deepEqual({ ...(await visitors[1].until((n) => n.invite)).invite, id: '' }, { id: '', name: 'Visitor 0', room })
+
+  // The fourth one to wait completes the match, and a rated game follows.
+  for (const v of visitors.slice(0, 3)) v.tell('waiting')
+  await visitors[0].until((n) => n.waiting === 3)
+  assert(!visitors[0].news.match)
+  visitors[3].tell('waiting')
+  const codes = await Promise.all(visitors.map((v) => v.until((n) => n.match).then((n) => n.match)))
+  assert.equal(new Set(codes).size, 1)
+  const players = await Promise.all(visitors.map((_, i) => join(codes[0], `lobby-${i}-${about}-secret`)))
+  await Promise.all(players.map((p) => p.until((v) => v.matched && v.game && v.you !== null && v.seats.every((s) => s.rating === 1500))))
+  await begun(players[0])
+  players[0].send({ t: 'resign' })
+  const { seats, you } = await players[0].until((v) => v.seats[v.you].change)
+  assert.deepEqual(seats.map((s) => s.change), [0, 1, 2, 3].map((s) => (s === you || s === 3 - you ? -16 : 16)))
+  visitors[0].tell('online')
+  assert.deepEqual((await visitors[0].until((n) => n.you.lost)).you, { rating: 1484, won: 0, lost: 1 })
+
+  // A second game counts too, and friends in a room of their own never do.
+  players.forEach((p) => p.send({ t: 'ready' }))
+  await begun(players[0])
+  players[0].send({ t: 'resign' })
+  await players[0].until((v) => v.seats[v.you].rating < 1484)
+  ;[quiet, ...visitors, ...players].forEach((v) => v.ws.close())
+
+  // Someone alone plays with bots after 20 seconds, and nothing counts.
+  const alone = await visit(4, 'waiting')
+  await alone.until((n) => n.waiting === 1)
+  const { match: withBots } = await alone.until((n) => n.match, 25_000)
+  const player = await join(withBots, `lobby-4-${about}-secret`)
+  await begun(player)
+  const mine = player.view.you
+  assert.deepEqual(player.view.seats.map((s) => Boolean(s.bot)), [0, 1, 2, 3].map((s) => s !== mine))
+  await playForBots(player)
+  player.send({ t: 'resign' })
+  await player.until((v) => v.game.over)
+  await new Promise((r) => setTimeout(r, 300))
+  assert(player.view.seats.every((s) => s.change === undefined))
+  ;[alone, player].forEach((v) => v.ws.close())
+  console.log('Finding a match, invitations, ratings and bots: OK')
+}
+
+/** A phone answers for a bot whose turn it is. Nobody else can, and a player can't move for a person. */
+async function playForBots(player) {
+  const { seats, game, you } = player.view
+  const bot = [0, 2].find((s) => seats[s].bot)
+  const { fen } = game.tables[bot >> 1]
+  const from = { t: 'bot', seat: bot, fen, move: 'e2e4' }
+  player.send({ ...from, seat: you })
+  player.send({ ...from, fen: 'old' })
+  player.send(from)
+  await player.until((v) => v.game.tables[bot >> 1].fen !== fen)
+  assert.equal(player.view.game.tables[bot >> 1].last, 'e2e4')
+}
+
+async function practice() {
+  const code = newCode()
+  const player = await join(code, `practice-${code}-secret`)
+  player.send({ t: 'sit', seat: 1, name: 'Player' })
+  player.send({ t: 'bots' })
+  await begun(player)
+  await playForBots(player)
+  player.send({ t: 'resign' })
+  await player.until((v) => v.game.over)
+  player.send({ t: 'ready' })
+  await begun(player)
+  player.send({ t: 'resign' })
+  await player.until((v) => v.game.over)
+  // Bots don't play on alone, and make room for people.
+  player.send({ t: 'leave' })
+  await player.until((v) => v.you === null)
+  assert(player.view.game.over)
+  player.send({ t: 'sit', seat: 2, name: 'Player' })
+  await player.until((v) => v.you === 2 && !v.game.over && v.seats[1].bot)
+  player.ws.close()
+  console.log('Practice with bots: OK')
+}
+
+// Not on the real site, where it would take the place of people waiting.
+await Promise.all([match(), practice(), server.includes('localhost') && lobby(), process.argv[2] === 'timeout' && timeout()])

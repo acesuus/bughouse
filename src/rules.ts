@@ -49,7 +49,10 @@ type ShownTable = Omit<Table, 'promoted' | 'since'>
 
 /** What the server tells each player. */
 export interface View {
-  seats: ({ name: string; ready: boolean; online: boolean } | null)[]
+  /** `change` is what the last game did to a rating. Only matches the lobby put together have ratings. */
+  seats: ({ name: string; ready: boolean; online: boolean; bot?: boolean; rating?: number; change?: number } | null)[]
+  /** The lobby put this match together. */
+  matched: boolean
   you: Seat | null
   /** For the next game. */
   rules: Rules

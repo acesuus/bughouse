@@ -1,6 +1,6 @@
 # Bughouse
 
-Bughouse chess for phones: two against two on two boards, 3 minutes each. One person starts a match and sends the link to three friends. It runs in the browser, with no accounts and nothing to install. You can also add it to your home screen, where it opens full screen like an app.
+Bughouse chess for phones: two against two on two boards, 3 minutes each. Find a match with whoever is waiting, search for players who are online, send a link to three friends, or practice with bots. It runs in the browser, with no accounts and nothing to install. You can also add it to your home screen, where it opens full screen like an app.
 
 Play at **https://bughouse.playbughouse.workers.dev**
 
@@ -48,12 +48,19 @@ npm run deploy
 | --- | --- |
 | Rules and clocks, used by the phones and the server | `src/rules.ts` |
 | Server: one room per match | `server/index.ts` |
+| Server: finding a match, who is online, invitations and ratings | `server/lobby.ts` |
+| Bots | `src/bot.ts` |
+| Rating formula and messages of the lobby | `src/lobby.ts` |
 | Connection, with rejoining | `src/room.ts` |
 | Lobby and game | `src/main.ts` |
 
 The phones only show the game. The server checks every move and keeps the clocks. A room is a Cloudflare Durable Object that sleeps between moves. It stores the players' names and the game, and deletes them after a day without use.
 
-`npm test` checks the rules. While `npm start` runs, this plays a match with four simulated players (add `timeout` to also wait three minutes for a clock to run out):
+A profile is a name and a secret kept in the player's browser, so it stays on that device and is lost when its data is cleared. The server keeps a rating for each secret, without the name. Ratings start at 1500 and change by Elo, up to 32 points a game, using the average of each team. Only games from "Find a Match" count, while the same four play. Games with bots never do. Someone is listed as online after using "Find a Match" or "Find Players", until they close the app or start a game. Names aren't checked or unique.
+
+When someone has waited 20 seconds, bots take the empty seats. Bots think on the phones of the players, so they cost the server nothing: every phone answers for them, and the server plays the first legal answer. A player could answer badly on purpose for an opposing bot, which is why those games aren't rated.
+
+`npm test` checks the rules, the bots and the rating formula. While `npm start` runs, this plays matches with four simulated players and tries the lobby (add `timeout` to also wait three minutes for a clock to run out):
 
 ```bash
 node scripts/play-room.mjs
