@@ -40,7 +40,7 @@ function judge(chess: Chess, color: Color): number {
 }
 
 /** Drops that give mate. Only a check that can't be blocked mates, so from beside the king or by a knight. */
-function matingDrop(fen: string, pocket: string): string | null {
+export function matingDrop(fen: string, pocket: string): string | null {
   const king = kingOf(new Chess(fen), fen.split(' ')[1] === 'w' ? 'b' : 'w')
   for (const type of TYPES) {
     if (!pocket.includes(type)) continue

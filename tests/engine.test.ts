@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { expect, test } from 'vitest'
 import { botMove } from '../src/bot'
-import { engineMemory, moveFrom, prepare, search } from '../src/engine'
-import { boardOf, isStrongBot, newGame, play, SEATS, sideOf, turnOf } from '../src/rules'
+import { asker, engineMemory, prepare } from '../src/engine'
+import { boardOf, isStrongBot, newGame, partnerOf, play, SEATS, sideOf, turnOf } from '../src/rules'
+import { teamMove } from '../src/team'
 
 test('only a bot that partners ACE thinks longer', () => {
   const bot = { name: 'Queen Bot', bot: true }
@@ -16,9 +17,10 @@ test('the engine beats simple moves, even when no partner sends it pieces', asyn
   const require = createRequire(import.meta.url)
   const engine = await require('fairy-stockfish-nnue.wasm/stockfish.js')({ wasmBinary: readFileSync(require.resolve('fairy-stockfish-nnue.wasm/stockfish.wasm')), wasmMemory: engineMemory() })
   const results: string[] = []
-  let answer = (_: string) => {}
-  engine.addMessageListener((line: string) => line.startsWith('bestmove') && answer(line))
+  const lines = { heard: (_: string) => {} }
+  engine.addMessageListener((line: string) => lines.heard(line))
   prepare(engine)
+  const ask = asker(engine, lines)
   for (let n = 0; n < 8; n++) {
     const game = newGame(0)
     // In the first four games nobody moves on the other board.
@@ -32,13 +34,7 @@ test('the engine beats simple moves, even when no partner sends it pieces', asyn
         const side = sideOf(seat)
         if (game.over || turnOf(table.fen) !== side) continue
         let move: string | null = null
-        if (seat === strong) {
-          const line = await new Promise<string>((resolve) => {
-            answer = resolve
-            search(engine, table.fen, table.pockets, 50)
-          })
-          move = moveFrom(line)
-        }
+        if (seat === strong) move = await teamMove(ask, table, game.tables[boardOf(partnerOf(seat))], 60)
         move ??= botMove(table.fen, table.pockets[side], table.pockets[side ? 0 : 1])
         if (seat === (strong ^ 1)) waits = move ? 0 : waits + 1
         if (move) expect(play(game, seat, move, 1), `${move} in ${table.fen} ${table.pockets}`).toBe(true)

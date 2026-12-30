@@ -67,7 +67,7 @@ If you use another address, change it in `index.html`, `public/robots.txt` and `
 | Rules and clocks, used by the phones and the server | `src/rules.ts` |
 | Server: one room per match | `server/index.ts` |
 | Server: finding a match, who is online, invitations and ratings | `server/lobby.ts` |
-| Bots | `src/engine.ts`, `src/bot.ts` |
+| Bots | `src/engine.ts`, `src/team.ts`, `src/bot.ts` |
 | Rating formula and messages of the lobby | `src/lobby.ts` |
 | Connection, with rejoining | `src/room.ts` |
 | Voice chat | `src/voice.ts` |
@@ -84,7 +84,7 @@ During a match, a tap on the other board shows it large, and partners can ask ea
 
 Partners who came with a link or an invitation can talk, once both have tapped the microphone. They can start while the seats fill up. Either one ends it for both. The voices go through Cloudflare's relay, so partners don't learn each other's address, and nothing is recorded. With `npm start` they go directly from browser to browser. Players from "Find a Match" can't talk.
 
-Bots play with Fairy-Stockfish at full strength (`src/engine.ts`). A bot that partners a player named "ACE" (`STRONG_PARTNER` in `src/rules.ts`) thinks longer about each move, and the server only listens to that player's phone for it. On a phone that can't run the engine, bots use the simple moves in `src/bot.ts`.
+Bots play with Fairy-Stockfish at full strength (`src/engine.ts`). The engine only knows its own board, so `src/team.ts` looks at the other one: a bot changes its move when a piece about to be taken there would mate it, or when it can take one that lets its partner mate. A bot that partners a player named "ACE" (`STRONG_PARTNER` in `src/rules.ts`) thinks longer about each move, and the server only listens to that player's phone for it. On a phone that can't run the engine, bots use the simple moves in `src/bot.ts`.
 
 `npm test` checks the rules, the bots, the rating formula and the daily numbers. While `npm start` runs, this plays matches with four simulated players and tries the lobby (add `timeout` to also wait three minutes for a clock to run out):
 

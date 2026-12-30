@@ -3,6 +3,7 @@ import scriptUrl from 'fairy-stockfish-nnue.wasm/stockfish.js?url&no-inline'
 import wasmUrl from 'fairy-stockfish-nnue.wasm/stockfish.wasm?url&no-inline'
 import workerUrl from 'fairy-stockfish-nnue.wasm/stockfish.worker.js?url&no-inline'
 import type { Seat } from './rules'
+import { teamMove, type Ask, type Board } from './team'
 
 interface Engine {
   FS: { writeFile(path: string, text: string): void }
@@ -34,46 +35,60 @@ export function prepare(engine: Engine) {
 export const engineMemory = () => new WebAssembly.Memory({ initial: 2048, maximum: 4096, shared: true })
 
 let engine: Promise<Engine> | undefined
+export let engineReady = false
 let last: Promise<unknown> = Promise.resolve()
-let answer = (_line: string) => {}
+const lines = { heard: (_line: string) => {} }
 
 async function load(): Promise<Engine> {
   if (!crossOriginIsolated) throw new Error('No shared memory for the engine')
   await new Promise((ok, fail) => document.head.append(Object.assign(document.createElement('script'), { src: scriptUrl, onload: ok, onerror: fail })))
   const loaded = await Stockfish!({ wasmMemory: engineMemory(), locateFile: (file: string) => (file.endsWith('.wasm') ? wasmUrl : workerUrl) })
-  loaded.addMessageListener((line) => line.startsWith('bestmove') && answer(line))
+  loaded.addMessageListener((line) => lines.heard(line))
   prepare(loaded)
+  engineReady = true
   return loaded
 }
 
 /** Fetches the engine ahead of the game. A failed try stays failed until the page reloads. */
 export const wakeEngine = () => (engine ??= load())
 
-/** Starts a search of this many milliseconds. */
-export function search(engine: Pick<Engine, 'postMessage'>, fen: string, pockets: readonly [string, string], ms: number) {
-  engine.postMessage(`position fen ${withPockets(fen, pockets)}`)
-  engine.postMessage(`go movetime ${ms}`)
-}
+/** Asks the engine for its best moves and the chance to win after each. */
+export const asker = (engine: Pick<Engine, 'postMessage'>, lines: { heard: (line: string) => void }): Ask => (fen, pockets, ms, choices) =>
+  new Promise((resolve) => {
+    // By their place in the list. A deeper round of the search takes the place of the last one.
+    const found: { move: string; chance: number }[] = []
+    lines.heard = (line) => {
+      if (line.startsWith('bestmove')) {
+        const move = moveFrom(line)
+        return resolve(choices > 1 || !move ? found.filter((m, i) => m && found.findIndex((o) => o?.move === m.move) === i) : [{ move, chance: found[0]?.chance ?? 0.5 }])
+      }
+      const [, place, kind, score, move] = / multipv (\d+) score (cp|mate) (-?\d+) .*?pv (\S+)/.exec(line) ?? []
+      if (!move || / (lower|upper)bound /.test(line)) return
+      const value = Number(score)
+      found[Number(place) - 1] = { move, chance: kind === 'mate' ? (value > 0 ? 1 : 0) : 1 / (1 + 10 ** (-value / 400)) }
+    }
+    engine.postMessage(`setoption name MultiPV value ${choices}`)
+    engine.postMessage(`position fen ${withPockets(fen, pockets)}`)
+    engine.postMessage(`go movetime ${ms}`)
+  })
 
 /** Each seat's newest question, and the seat the engine is thinking for. */
 const newest = new Map<Seat, object>()
 let thinkingFor: Seat | undefined
 
-/** The best move found in this many milliseconds. Bots take turns with the engine. Asking again for a seat drops its last question. */
-export function engineMove(seat: Seat, fen: string, pockets: readonly [string, string], ms: number): Promise<string | null> {
+/** The best move for the team found in this many milliseconds. Bots take turns with the engine. Asking again for a seat drops its last question. */
+export function engineMove(seat: Seat, mine: Board, other: Board, ms: number): Promise<string | null> {
   const question = {}
   newest.set(seat, question)
   if (thinkingFor === seat) void engine?.then((e) => e.postMessage('stop'), () => {})
   const next = last.then(async () => {
-    const e = await wakeEngine()
-    if (newest.get(seat) !== question) return null
+    const ask = asker(await wakeEngine(), lines)
     thinkingFor = seat
-    const line = await new Promise<string>((resolve) => {
-      answer = resolve
-      search(e, fen, pockets, ms)
-    })
-    thinkingFor = undefined
-    return moveFrom(line)
+    try {
+      return await teamMove((...asked) => (newest.get(seat) === question ? ask(...asked) : Promise.resolve([])), mine, other, ms)
+    } finally {
+      thinkingFor = undefined
+    }
   })
   last = next.catch(() => {})
   return next
