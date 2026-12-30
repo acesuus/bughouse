@@ -84,7 +84,7 @@ During a match, a tap on the other board shows it large, and partners can ask ea
 
 Partners who came with a link or an invitation can talk, once both have tapped the microphone. They can start while the seats fill up. Either one ends it for both. The voices go through Cloudflare's relay, so partners don't learn each other's address, and nothing is recorded. With `npm start` they go directly from browser to browser. Players from "Find a Match" can't talk.
 
-Bots play with Fairy-Stockfish at half its skill (`LEVEL` in `src/engine.ts`). A bot that partners a player named "ACE" (`STRONG_PARTNER` in `src/rules.ts`) plays its best, and the server only listens to that player's phone for it. On a phone that can't run the engine, bots use the simple moves in `src/bot.ts`.
+Bots play with Fairy-Stockfish at full strength (`src/engine.ts`). A bot that partners a player named "ACE" (`STRONG_PARTNER` in `src/rules.ts`) thinks longer about each move, and the server only listens to that player's phone for it. On a phone that can't run the engine, bots use the simple moves in `src/bot.ts`.
 
 `npm test` checks the rules, the bots, the rating formula and the daily numbers. While `npm start` runs, this plays matches with four simulated players and tries the lobby (add `timeout` to also wait three minutes for a clock to run out):
 
@@ -96,4 +96,4 @@ node scripts/play-room.mjs
 
 ## Licence
 
-GPL-3.0-or-later; see [LICENSE](LICENSE). The board, [chessground](https://github.com/lichess-org/chessground), is GPL, so the app has to be too: people who use it must be able to get its source code. So is [Fairy-Stockfish](https://github.com/fairy-stockfish/fairy-stockfish.wasm), the engine of the strong bot. Also uses [chess.js](https://github.com/jhlywa/chess.js) (BSD-2-Clause) and [Phosphor](https://github.com/phosphor-icons/core) icons (MIT). The chess pieces in `src/pieces` were drawn for this app.
+GPL-3.0-or-later; see [LICENSE](LICENSE). The board, [chessground](https://github.com/lichess-org/chessground), is GPL, so the app has to be too: people who use it must be able to get its source code. So is [Fairy-Stockfish](https://github.com/fairy-stockfish/fairy-stockfish.wasm), the engine of the bots. Also uses [chess.js](https://github.com/jhlywa/chess.js) (BSD-2-Clause) and [Phosphor](https://github.com/phosphor-icons/core) icons (MIT). The chess pieces in `src/pieces` were drawn for this app.

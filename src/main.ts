@@ -7,7 +7,7 @@ import type { Key, Role } from '@lichess-org/chessground/types'
 import { Chess, type PieceSymbol, type Square } from 'chess.js'
 import { afterDrop, boardOf, colorOf, dropSquares, isStrongBot, opponentOf, partnerOf, sameTeam, SAYINGS, SEATS, sideOf, stealSquares, TIME_MS, turnOf, type Rules, type Saying, type Seat, type View } from './rules'
 import { botMove } from './bot'
-import { engineMove, LEVEL, wakeEngine } from './engine'
+import { engineMove, wakeEngine } from './engine'
 import { BOTS_AFTER_MS, newCode, type LobbyNews, type LobbyState } from './lobby'
 import { clearMatch, joinLobby, joinRoom, loadMatch, loadName, saveMatch, saveName } from './room'
 import { shower, topple, wave } from './celebrate'
@@ -916,7 +916,7 @@ function bughouse(): HTMLElement[] {
       thought.timer = window.setTimeout(async () => {
         const { fen, pockets } = table!
         const best = await Promise.race([
-          engineMove(s, fen, pockets, strong ? (hurry ? 200 : 1000) : hurry ? 100 : 300, strong ? LEVEL.strong : LEVEL.ordinary).catch(() => null),
+          engineMove(s, fen, pockets, strong ? (hurry ? 200 : 1000) : hurry ? 100 : 300).catch(() => null),
           new Promise<null>((resolve) => setTimeout(resolve, PATIENCE_MS, null)),
         ])
         if (thought.about !== about) return

@@ -2,17 +2,17 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { expect, test } from 'vitest'
 import { botMove } from '../src/bot'
-import { engineMemory, LEVEL, moveFrom, prepare, search } from '../src/engine'
+import { engineMemory, moveFrom, prepare, search } from '../src/engine'
 import { boardOf, isStrongBot, newGame, play, SEATS, sideOf, turnOf } from '../src/rules'
 
-test('only a bot that partners ACE plays its best', () => {
+test('only a bot that partners ACE thinks longer', () => {
   const bot = { name: 'Queen Bot', bot: true }
   const seats = [{ name: ' Ace ' }, bot, { name: 'Ana' }, bot]
   expect(SEATS.filter((s) => isStrongBot(seats, s))).toEqual([3])
   expect(isStrongBot([{ name: 'ACE', bot: true }, null, null, bot], 3)).toBe(false)
 })
 
-test.each(Object.entries(LEVEL))('the %s bot beats simple moves, even when no partner sends it pieces', async (_, level) => {
+test('the engine beats simple moves, even when no partner sends it pieces', async () => {
   const require = createRequire(import.meta.url)
   const engine = await require('fairy-stockfish-nnue.wasm/stockfish.js')({ wasmBinary: readFileSync(require.resolve('fairy-stockfish-nnue.wasm/stockfish.wasm')), wasmMemory: engineMemory() })
   const results: string[] = []
@@ -35,7 +35,7 @@ test.each(Object.entries(LEVEL))('the %s bot beats simple moves, even when no pa
         if (seat === strong) {
           const line = await new Promise<string>((resolve) => {
             answer = resolve
-            search(engine, table.fen, table.pockets, 50, level)
+            search(engine, table.fen, table.pockets, 50)
           })
           move = moveFrom(line)
         }

@@ -49,12 +49,8 @@ async function load(): Promise<Engine> {
 /** Fetches the engine ahead of the game. A failed try stays failed until the page reloads. */
 export const wakeEngine = () => (engine ??= load())
 
-/** How well the engine plays, from 0 to 20. Only the bot that partners ACE plays its best. */
-export const LEVEL = { ordinary: 10, strong: 20 }
-
 /** Starts a search of this many milliseconds. */
-export function search(engine: Pick<Engine, 'postMessage'>, fen: string, pockets: readonly [string, string], ms: number, level: number) {
-  engine.postMessage(`setoption name Skill Level value ${level}`)
+export function search(engine: Pick<Engine, 'postMessage'>, fen: string, pockets: readonly [string, string], ms: number) {
   engine.postMessage(`position fen ${withPockets(fen, pockets)}`)
   engine.postMessage(`go movetime ${ms}`)
 }
@@ -64,7 +60,7 @@ const newest = new Map<Seat, object>()
 let thinkingFor: Seat | undefined
 
 /** The best move found in this many milliseconds. Bots take turns with the engine. Asking again for a seat drops its last question. */
-export function engineMove(seat: Seat, fen: string, pockets: readonly [string, string], ms: number, level: number): Promise<string | null> {
+export function engineMove(seat: Seat, fen: string, pockets: readonly [string, string], ms: number): Promise<string | null> {
   const question = {}
   newest.set(seat, question)
   if (thinkingFor === seat) void engine?.then((e) => e.postMessage('stop'), () => {})
@@ -74,7 +70,7 @@ export function engineMove(seat: Seat, fen: string, pockets: readonly [string, s
     thinkingFor = seat
     const line = await new Promise<string>((resolve) => {
       answer = resolve
-      search(e, fen, pockets, ms, level)
+      search(e, fen, pockets, ms)
     })
     thinkingFor = undefined
     return moveFrom(line)

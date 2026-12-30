@@ -15,7 +15,7 @@ export const opponentOf = (seat: Seat) => (seat ^ 1) as Seat
 export const partnerOf = (seat: Seat) => (3 - seat) as Seat
 export const sameTeam = (a: Seat, b: Seat) => a === b || a === partnerOf(b)
 
-/** Bots that partner a player with this name are very strong. */
+/** Bots that partner a player with this name think longer. */
 const STRONG_PARTNER = 'ace'
 export const isStrongBot = (seats: ({ name: string; bot?: boolean } | null)[], seat: Seat) => {
   const partner = seats[partnerOf(seat)]
