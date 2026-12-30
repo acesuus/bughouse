@@ -2,7 +2,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { accept, read, SILENT_MS, type Env } from './shared'
 import { statsPage } from './stats'
-import { boardOf, checkClocks, DEFAULT_RULES, isStrongBot, newGame, nextDeadline, partnerOf, play, resign, SAYINGS, SEATS, timeLeft, type Game, type Rules, type Saying, type Seat, type Table, type View, type Voice } from '../src/rules'
+import { boardOf, checkClocks, DEFAULT_RULES, newGame, nextDeadline, partnerOf, play, resign, SAYINGS, SEATS, timeLeft, type Game, type Rules, type Saying, type Seat, type Table, type View, type Voice } from '../src/rules'
 
 export { Lobby } from './lobby'
 
@@ -169,9 +169,9 @@ export class Room extends DurableObject<Env> {
     const { seats, game } = this.state
     const bot = SEATS.find((s) => s === seat)
     if (!this.playing() || this.seatOf(token) === null || bot === undefined || !seats[bot]?.bot || game!.tables[boardOf(bot)].fen !== fen) return false
-    // A strong bot only listens to its partner, or a weaker answer from another phone would come first.
+    // A bot follows its partner's phone, the only one that knows what the partner asked for.
     const partner = seats[partnerOf(bot)]
-    if (isStrongBot(seats, bot) && partner!.token !== token && this.online(partner!.token)) return false
+    if (partner && !partner.bot && partner.token !== token && this.online(partner.token)) return false
     return play(game!, bot, String(move), Date.now()) || Boolean(game!.over)
   }
 

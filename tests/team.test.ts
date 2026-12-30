@@ -47,3 +47,18 @@ test('a bot with one legal move plays it, and with none waits', async () => {
   expect(await teamMove(ask, { fen: '4r1k1/8/8/8/8/8/3P1P2/3RKR2 w - - 0 1', pockets: ['', ''] }, other, 200)).toBe(null)
   expect(await teamMove(ask, { fen: '7k/8/8/8/8/8/1r6/K7 w - - 0 1', pockets: ['', ''] }, other, 200)).toBe('a1b2')
 })
+
+test('a bot takes the piece its partner needs', async () => {
+  const board = { fen: '4k3/8/8/2b1n3/3P4/8/8/4K3 w - - 0 1', pockets: ['', ''] as [string, string] }
+  const other = { fen: start, pockets: ['', ''] as [string, string] }
+  expect(await teamMove(ask, board, other, 300, { need: 'b' })).toBe('d4c5')
+  expect(await teamMove(ask, board, other, 300, { need: 'n' })).toBe('d4e5')
+})
+
+test('a bot trades or keeps its queen when its partner says so', async () => {
+  const board = { fen: '3qk3/ppp2ppp/8/8/8/8/PPP2PPP/3QK3 w - - 0 1', pockets: ['', ''] as [string, string] }
+  const other = { fen: start, pockets: ['', ''] as [string, string] }
+  expect(await teamMove(ask, board, other, 300, { trades: 'trade' })).toBe('d1d8')
+  const kept = after(board.fen, (await teamMove(ask, board, other, 300, { trades: 'keep' }))!)
+  expect(new Chess(kept).moves({ verbose: true }).filter((m) => m.captured === 'q')).toEqual([])
+})

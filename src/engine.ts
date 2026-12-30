@@ -3,7 +3,7 @@ import scriptUrl from 'fairy-stockfish-nnue.wasm/stockfish.js?url&no-inline'
 import wasmUrl from 'fairy-stockfish-nnue.wasm/stockfish.wasm?url&no-inline'
 import workerUrl from 'fairy-stockfish-nnue.wasm/stockfish.worker.js?url&no-inline'
 import type { Seat } from './rules'
-import { teamMove, type Ask, type Board } from './team'
+import { teamMove, type Ask, type Board, type Wish } from './team'
 
 interface Engine {
   FS: { writeFile(path: string, text: string): void }
@@ -53,7 +53,7 @@ async function load(): Promise<Engine> {
 export const wakeEngine = () => (engine ??= load())
 
 /** Asks the engine for its best moves and the chance to win after each. */
-export const asker = (engine: Pick<Engine, 'postMessage'>, lines: { heard: (line: string) => void }): Ask => (fen, pockets, ms, choices) =>
+export const asker = (engine: Pick<Engine, 'postMessage'>, lines: { heard: (line: string) => void }): Ask => (fen, pockets, ms, choices, only) =>
   new Promise((resolve) => {
     // By their place in the list. A deeper round of the search takes the place of the last one.
     const found: { move: string; chance: number }[] = []
@@ -69,7 +69,7 @@ export const asker = (engine: Pick<Engine, 'postMessage'>, lines: { heard: (line
     }
     engine.postMessage(`setoption name MultiPV value ${choices}`)
     engine.postMessage(`position fen ${withPockets(fen, pockets)}`)
-    engine.postMessage(`go movetime ${ms}`)
+    engine.postMessage(`go movetime ${ms}${only ? ` searchmoves ${only.join(' ')}` : ''}`)
   })
 
 /** Each seat's newest question, and the seat the engine is thinking for. */
@@ -77,7 +77,7 @@ const newest = new Map<Seat, object>()
 let thinkingFor: Seat | undefined
 
 /** The best move for the team found in this many milliseconds. Bots take turns with the engine. Asking again for a seat drops its last question. */
-export function engineMove(seat: Seat, mine: Board, other: Board, ms: number): Promise<string | null> {
+export function engineMove(seat: Seat, mine: Board, other: Board, ms: number, wish?: Wish): Promise<string | null> {
   const question = {}
   newest.set(seat, question)
   if (thinkingFor === seat) void engine?.then((e) => e.postMessage('stop'), () => {})
@@ -85,7 +85,7 @@ export function engineMove(seat: Seat, mine: Board, other: Board, ms: number): P
     const ask = asker(await wakeEngine(), lines)
     thinkingFor = seat
     try {
-      return await teamMove((...asked) => (newest.get(seat) === question ? ask(...asked) : Promise.resolve([])), mine, other, ms)
+      return await teamMove((...asked) => (newest.get(seat) === question ? ask(...asked) : Promise.resolve([])), mine, other, ms, wish)
     } finally {
       thinkingFor = undefined
     }

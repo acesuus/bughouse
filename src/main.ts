@@ -7,6 +7,7 @@ import type { Key, Role } from '@lichess-org/chessground/types'
 import { Chess, type PieceSymbol, type Square } from 'chess.js'
 import { afterDrop, boardOf, colorOf, dropSquares, isStrongBot, opponentOf, partnerOf, sameTeam, SAYINGS, SEATS, sideOf, stealSquares, TIME_MS, turnOf, type Rules, type Saying, type Seat, type View } from './rules'
 import { botMove } from './bot'
+import type { Wish } from './team'
 import { engineMove, engineReady, wakeEngine } from './engine'
 import { BOTS_AFTER_MS, newCode, type LobbyNews, type LobbyState } from './lobby'
 import { clearMatch, joinLobby, joinRoom, loadMatch, loadName, saveMatch, saveName } from './room'
@@ -392,13 +393,17 @@ function bughouse(): HTMLElement[] {
   /** iPhones have it since iOS 17. */
   const canPopOver = 'popover' in HTMLElement.prototype
   const wanted = h('div', { class: 'wanted' })
+  const words = h('div', { class: 'words' })
   /** Opens above the pocket. A tap anywhere closes it, and still counts there. */
   const phrases = h('div', { class: 'phrases', popover: 'auto', role: 'group', 'aria-label': 'Tell your partner', onclick: () => phrases.hidePopover() },
     h('p', { class: 'detail' }, 'Ask your partner for'), wanted,
-    h('div', { class: 'words' }, ...(['wait', 'go', 'trade', 'keep'] as const).map((what) => say(what, SAYINGS[what]))))
+    words)
   const talk = h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Tell your partner', 'aria-haspopup': 'true', onclick: () => {
     if (chatWasOpen) return
     wanted.replaceChildren(...POCKET.map(([type, role]) => say(type, art(role, seat()))))
+    // Bots don't wait on purpose.
+    const bot = view!.seats[partnerOf(seat())]?.bot
+    words.replaceChildren(...(['wait', 'go', 'trade', 'keep'] as const).filter((what) => !bot || what === 'trade' || what === 'keep').map((what) => say(what, SAYINGS[what])))
     phrases.style.setProperty('--above', `${innerHeight - hand.getBoundingClientRect().top + 6}px`)
     phrases.showPopover()
   } }, icon('chat'))
@@ -584,13 +589,14 @@ function bughouse(): HTMLElement[] {
     const fallen = game!.over && boardOf(game!.over.loser) === boardOf(partner) ? colorOf(game!.over.loser) : null
     for (const place of [partnerBoard, bigBoard]) place.replaceChildren(miniBoard(theirs, other.last ?? undefined, colorOf(partner), fallen))
     hand.hidden = you === null || Boolean(game!.over)
-    talk.hidden = !canPopOver || Boolean(seats[partner]?.bot)
+    talk.hidden = !canPopOver || Boolean(seats[partner]?.bot && !engineReady)
     if (hand.hidden && canPopOver) phrases.hidePopover()
     if (game!.over) large.close()
     listen()
     drawResult()
     for (const p of pocket) {
       const n = table.pockets[side].split(p.type).length - 1
+      if (n > Number(p.count.textContent) && wish.need === p.type) wish = { ...wish, need: undefined }
       // A piece has just arrived from the partner.
       if (n > Number(p.count.textContent) && !matchMedia('(prefers-reduced-motion: reduce)').matches) p.button.animate([{ transform: 'translateY(-14px) scale(1.2)' }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' })
       p.button.setAttribute('aria-disabled', String(!n))
@@ -893,6 +899,11 @@ function bughouse(): HTMLElement[] {
 
   // ---------- Bots ----------
 
+  /** What you asked your bot partner for. A piece counts until it comes, and a word about trades for a while, because following it for a whole game loses. */
+  let wish: Wish = {}
+  let tradesUntil = 0
+  const TRADES_MS = 30_000
+
   /** The position each bot is thinking about on this phone. */
   const thoughts = SEATS.map(() => ({ about: '', fen: '', moveAt: 0, timer: 0 }))
 
@@ -902,13 +913,16 @@ function bughouse(): HTMLElement[] {
 
   /** Every player's phone thinks for the bots, so they go on when someone leaves. The server takes the first answer. */
   function runBots() {
+    if (!running()) wish = {}
+    else if (wish.trades && Date.now() > tradesUntil) wish = { ...wish, trades: undefined }
     for (const s of SEATS) {
       const table = view?.game?.tables[boardOf(s)]
       const strong = Boolean(view && view.you === partnerOf(s) && isStrongBot(view.seats, s))
       if (view?.you != null && view.seats[s]?.bot) wakeEngine().catch(() => {})
       const thinks = running() && view!.you !== null && view!.seats[s]?.bot && turnOf(table!.fen) === sideOf(s)
       // A piece that comes in changes what is best, for either player.
-      const about = thinks ? `${table!.fen} ${table!.pockets}` : ''
+      const asked = view && view.you === partnerOf(s) ? wish : {}
+      const about = thinks ? `${table!.fen} ${table!.pockets} ${asked.need} ${asked.trades}` : ''
       const thought = thoughts[s]!
       if (about === thought.about) continue
       clearTimeout(thought.timer)
@@ -929,7 +943,7 @@ function bughouse(): HTMLElement[] {
         const { tables } = view!.game!
         const { fen, pockets } = tables[boardOf(s)]
         const best = await Promise.race([
-          engineMove(s, tables[boardOf(s)], tables[boardOf(partnerOf(s))], strong ? (hurry ? 200 : 2000) : hurry ? 150 : 1500).catch(() => null),
+          engineMove(s, tables[boardOf(s)], tables[boardOf(partnerOf(s))], strong ? (hurry ? 200 : 2000) : hurry ? 150 : 1500, asked).catch(() => null),
           pause(engineReady ? STUCK_MS : PATIENCE_MS),
         ])
         await pause(thought.moveAt - Date.now())
@@ -994,7 +1008,13 @@ function bughouse(): HTMLElement[] {
         at = performance.now()
         if (next.said) {
           said = { text: `“${SAYINGS[next.said.what]}”`, why: next.said.from === next.you ? 'You said' : `${nameOf(next.said.from)} said`, until: Date.now() + 5000 }
-          if (next.said.from !== next.you) cue('message')
+          const { from, what } = next.said
+          if (from !== next.you) cue('message')
+          else if (what === 'trade' || what === 'keep') {
+            wish = { ...wish, trades: what }
+            tradesUntil = Date.now() + TRADES_MS
+          }
+          else if (what !== 'wait' && what !== 'go') wish = { ...wish, need: what }
         } else if (!next.game || next.game.over) said.until = 0
         if (seat !== undefined) {
           send({ t: 'sit', seat, name: loadName() })
