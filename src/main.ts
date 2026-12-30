@@ -7,7 +7,7 @@ import type { Key, Role } from '@lichess-org/chessground/types'
 import { Chess, type PieceSymbol, type Square } from 'chess.js'
 import { afterDrop, boardOf, colorOf, dropSquares, isStrongBot, opponentOf, partnerOf, sameTeam, SAYINGS, SEATS, sideOf, stealSquares, TIME_MS, turnOf, type Rules, type Saying, type Seat, type View } from './rules'
 import { botMove } from './bot'
-import { strongMove, wakeEngine } from './engine'
+import { engineMove, LEVEL, wakeEngine } from './engine'
 import { BOTS_AFTER_MS, newCode, type LobbyNews, type LobbyState } from './lobby'
 import { clearMatch, joinLobby, joinRoom, loadMatch, loadName, saveMatch, saveName } from './room'
 import { shower, topple, wave } from './celebrate'
@@ -896,12 +896,15 @@ function bughouse(): HTMLElement[] {
   /** The position each bot is thinking about on this phone. */
   const thoughts = SEATS.map(() => ({ about: '', timer: 0 }))
 
+  /** Bots play a simple move when the engine takes longer than this, as on a slow connection. */
+  const PATIENCE_MS = 4000
+
   /** Every player's phone thinks for the bots, so they go on when someone leaves. The server takes the first answer. */
   function runBots() {
     for (const s of SEATS) {
       const table = view?.game?.tables[boardOf(s)]
       const strong = Boolean(view && view.you === partnerOf(s) && isStrongBot(view.seats, s))
-      if (strong) wakeEngine().catch(() => {})
+      if (view?.you != null && view.seats[s]?.bot) wakeEngine().catch(() => {})
       const thinks = running() && view!.you !== null && view!.seats[s]?.bot && turnOf(table!.fen) === sideOf(s)
       const about = thinks ? `${table!.fen} ${table!.pockets[sideOf(s)]}` : ''
       const thought = thoughts[s]!
@@ -912,7 +915,10 @@ function bughouse(): HTMLElement[] {
       const hurry = table!.left[sideOf(s)] < LOW_MS
       thought.timer = window.setTimeout(async () => {
         const { fen, pockets } = table!
-        const best = strong ? await strongMove(fen, pockets, hurry ? 200 : 1000).catch(() => null) : null
+        const best = await Promise.race([
+          engineMove(s, fen, pockets, strong ? (hurry ? 200 : 1000) : hurry ? 100 : 300, strong ? LEVEL.strong : LEVEL.ordinary).catch(() => null),
+          new Promise<null>((resolve) => setTimeout(resolve, PATIENCE_MS, null)),
+        ])
         if (thought.about !== about) return
         const move = best ?? botMove(fen, pockets[sideOf(s)], pockets[sideOf(opponentOf(s))])
         if (move) room?.send({ t: 'bot', seat: s, fen, move })

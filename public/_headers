@@ -1,4 +1,4 @@
-# The strong bot's engine needs shared memory, which browsers only allow with these.
+# The bots' engine needs shared memory, which browsers only allow with these.
 /*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
